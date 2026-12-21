@@ -3,6 +3,7 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -62,4 +63,8 @@ func classify(err error) (int, string) {
 	default:
 		return http.StatusInternalServerError, "internal"
 	}
+}
+
+func NotFound(w http.ResponseWriter, r *http.Request) {
+	Error(w, r, fmt.Errorf("route %w", apperr.ErrNotFound))
 }

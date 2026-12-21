@@ -7,11 +7,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 )
 
-var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
+var (
+	ErrAccountNotFound = fmt.Errorf("account not found: %w", apperr.ErrNotFound)
+	ErrAccountExists   = fmt.Errorf("account already exists: %w", apperr.ErrConflict)
+
+	ErrWalletNotFound = fmt.Errorf("wallet not found: %w", apperr.ErrNotFound)
+)
 
 type (
 	Direction      = walletdb.EntryDirection
@@ -21,13 +27,24 @@ type (
 	Kind           = walletdb.AccountKind
 )
 
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
 const (
 	Debit  = walletdb.EntryDirectionDebit
-	Credit = walletdb.EntryDirectionDebit
+	Credit = walletdb.EntryDirectionCredit
+
+	KindWallet = walletdb.AccountKindWallet
+	KindSystem = walletdb.AccountKindSystem
 )
 
 func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
 	acc, err := s.q.CreateAccount(ctx, a)
+	if isUniqueViolation(err) {
+		return Account{}, ErrAccountExists
+	}
 	if err != nil {
 		return Account{}, fmt.Errorf("wallet: create account: %w", err)
 	}
@@ -45,6 +62,17 @@ func (s *Store) GetAccount(ctx context.Context, id uuid.UUID) (Account, error) {
 	return acc, nil
 }
 
+func (s *Store) GetSettlementAccount(ctx context.Context, name, currency string) (Account, error) {
+	acc, err := s.q.GetSystemAccount(ctx, walletdb.GetSystemAccountParams{Name: name, Currency: currency})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Account{}, ErrAccountNotFound
+	}
+	if err != nil {
+		return Account{}, fmt.Errorf("wallet: get system account %s %s: %w", name, currency, err)
+	}
+	return acc, nil
+}
+
 func (s *Store) GetBalance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
 	b, err := s.q.GetAccountBalance(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -54,4 +82,9 @@ func (s *Store) GetBalance(ctx context.Context, id uuid.UUID) (AccountBalance, e
 		return AccountBalance{}, fmt.Errorf("wallet: get balance %s: %w", id, err)
 	}
 	return b, nil
+}
+
+func isUniqueViolation(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "23505"
 }
