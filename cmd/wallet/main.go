@@ -13,12 +13,15 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 var logger *slog.Logger
 var pool *pgxpool.Pool
 var cfg Config
+
+var version = "dev"
 
 func main() {
 	var err error
@@ -28,14 +31,21 @@ func main() {
 		os.Exit(2)
 	}
 
-	logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
+	logger = logging.New(os.Stdout, logging.Options{
+		Service: "wallet",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+	slog.SetDefault(logger)
+	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
-	pool, err = postgres.NewPool(context.Background(), cfg.DatabaseUrl)
+	pool, err = postgres.NewPool(context.Background(), cfg.DatabaseUrl, int32(cfg.DbMaxConns))
 	if err != nil {
-		logger.Error("wallet: connect to postgres", "error", err)
+		logger.Error("connect to postgres", "error", err)
 		os.Exit(1)
 	}
-	logger.Info("wallet: connect to postgres", "max_conns", cfg.DbMaxConns)
+	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
@@ -53,33 +63,33 @@ func main() {
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("wallet: server failed", "err", err)
+			logger.Error("server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("wallet: shutdown gracefully")
+	logger.Info("shutdown gracefully")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("wallet: shutdown failed", "err", err)
+		logger.Error("shutdown failed", "err", err)
 	}
-	logger.Info("wallet: server stopped")
+	logger.Info("server stopped")
 
 	pool.Close()
-	logger.Info("wallet: database pool closed")
+	logger.Info("database pool closed")
 }
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {
-	logger.Info("wallet: health check", "remote", r.RemoteAddr)
+	logger.Info("health check", "remote", r.RemoteAddr)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status": "ok"}` + "\n"))
 }
 
 func readyCheck(w http.ResponseWriter, r *http.Request) {
-	logger.Info("wallet: ready check", "remote", r.RemoteAddr)
+	logger.Info("ready check", "remote", r.RemoteAddr)
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 	w.Header().Set("Content-Type", "application/json")

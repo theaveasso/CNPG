@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/logging"
 )
 
 type Config struct {
@@ -23,8 +24,15 @@ func loadConfig(env *config.Env) (Config, error) {
 		HttpAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		DatabaseUrl:     env.Required("WALLET_DATABASE_URL"),
+		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DbMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 	}
+
+	format := "text"
+	if c.Env == "prod" {
+		format = "json"
+	}
+	c.LogFormat = env.OneOf("LOG_FORMAT", format, "text", "json")
 
 	if c.DbMaxConns < 1 || c.DbMaxConns > 100 {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
