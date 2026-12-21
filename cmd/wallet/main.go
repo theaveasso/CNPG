@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -11,35 +12,37 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 var logger *slog.Logger
 var pool *pgxpool.Pool
+var cfg Config
 
 func main() {
-	logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
-
-	dsn := os.Getenv("WALLET_DATABASE_URL")
-	if dsn == "" {
-		logger.Error("wallet: empty database url")
-		os.Exit(1)
+	var err error
+	cfg, err = loadConfig(config.New(os.LookupEnv))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "wallet:", err)
+		os.Exit(2)
 	}
 
-	var err error
-	pool, err = postgres.NewPool(context.Background(), dsn)
+	logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	pool, err = postgres.NewPool(context.Background(), cfg.DatabaseUrl)
 	if err != nil {
 		logger.Error("wallet: connect to postgres", "error", err)
 		os.Exit(1)
 	}
-	logger.Info("wallet: connect to postgres", "max_conns", pool.Config().MaxConns)
+	logger.Info("wallet: connect to postgres", "max_conns", cfg.DbMaxConns)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
 	mux.HandleFunc("GET /readyz", readyCheck)
 
 	srv := &http.Server{
-		Addr:              ":3000",
+		Addr:              cfg.HttpAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -49,7 +52,7 @@ func main() {
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); err != nil || !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("wallet: server failed", "err", err)
 			os.Exit(1)
 		}
@@ -58,7 +61,7 @@ func main() {
 	<-ctx.Done()
 	logger.Info("wallet: shutdown gracefully")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("wallet: shutdown failed", "err", err)
