@@ -64,6 +64,9 @@ func main() {
 		logger.Error("wallet: shutdown failed", "err", err)
 	}
 	logger.Info("wallet: server stopped")
+
+	pool.Close()
+	logger.Info("wallet: database pool closed")
 }
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {
