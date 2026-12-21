@@ -9,15 +9,34 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 var logger *slog.Logger
+var pool *pgxpool.Pool
 
 func main() {
 	logger = slog.New(slog.NewTextHandler(os.Stdout, nil))
 
+	dsn := os.Getenv("WALLET_DATABASE_URL")
+	if dsn == "" {
+		logger.Error("wallet: empty database url")
+		os.Exit(1)
+	}
+
+	var err error
+	pool, err = postgres.NewPool(context.Background(), dsn)
+	if err != nil {
+		logger.Error("wallet: connect to postgres", "error", err)
+		os.Exit(1)
+	}
+	logger.Info("wallet: connect to postgres", "max_conns", pool.Config().MaxConns)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
+	mux.HandleFunc("GET /readyz", readyCheck)
 
 	srv := &http.Server{
 		Addr:              ":3000",
@@ -30,25 +49,39 @@ func main() {
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); err != nil || errors.Is(err, http.ErrServerClosed) {
-			logger.Error("wallet service server failed", "err", err)
+		if err := srv.ListenAndServe(); err != nil || !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("wallet: server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("wallet service shutdown gracefully")
+	logger.Info("wallet: shutdown gracefully")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
+		logger.Error("wallet: shutdown failed", "err", err)
 	}
-	logger.Info("wallet server server stopped")
+	logger.Info("wallet: server stopped")
 }
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {
-	logger.Info("health check", "remote", r.RemoteAddr)
+	logger.Info("wallet: health check", "remote", r.RemoteAddr)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status": "ok"}` + "\n"))
+}
+
+func readyCheck(w http.ResponseWriter, r *http.Request) {
+	logger.Info("wallet: ready check", "remote", r.RemoteAddr)
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	w.Header().Set("Content-Type", "application/json")
+	if err := pool.Ping(ctx); err != nil {
+		logger.Warn("wallet: not ready: database unreachable", "err", err)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+		return
+	}
+	w.Write([]byte(`{"status":"ready"}` + "\n"))
 }

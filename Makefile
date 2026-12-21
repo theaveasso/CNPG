@@ -16,3 +16,10 @@ migrate-version:
 migrate-new:
 	@test -n "$(name)" || (echo "usage: make migrate-new name=do_somthing" && exit 1)
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
+
+.PHONY: run-wallet
+
+-include .env
+export
+run-wallet:
+	go run ./cmd/wallet
