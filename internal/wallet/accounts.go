@@ -7,10 +7,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 )
 
-var ErrAccountNotFound = errors.New("wallet: account not found")
+var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
 
 type (
 	Direction      = walletdb.EntryDirection

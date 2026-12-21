@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
@@ -83,21 +84,16 @@ func main() {
 }
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {
-	logger.Info("health check", "remote", r.RemoteAddr)
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"status": "ok"}` + "\n"))
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func readyCheck(w http.ResponseWriter, r *http.Request) {
-	logger.Info("ready check", "remote", r.RemoteAddr)
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	w.Header().Set("Content-Type", "application/json")
 	if err := pool.Ping(ctx); err != nil {
 		logger.Warn("wallet: not ready: database unreachable", "err", err)
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+		httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 		return
 	}
-	w.Write([]byte(`{"status":"ready"}` + "\n"))
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 }
