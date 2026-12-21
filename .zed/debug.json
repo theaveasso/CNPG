@@ -1,0 +1,36 @@
+// Zed debug configurations. Start one with F4 (debugger: start).
+// Delve does not read .env, so the variables the wallet needs are listed here.
+// These are the local docker-compose values only, never real secrets.
+[
+  {
+    "label": "wallet: run service",
+    "adapter": "Delve",
+    "request": "launch",
+    "mode": "debug",
+    "program": "./cmd/wallet",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "APP_ENV": "dev",
+      "LOG_LEVEL": "debug",
+      "WALLET_DATABASE_URL": "postgres://cnpg:supersecret@localhost:5432/wallet?sslmode=disable"
+    }
+  },
+  {
+    "label": "test: function under cursor",
+    "adapter": "Delve",
+    "request": "launch",
+    "mode": "test",
+    "program": "$ZED_DIRNAME",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "args": ["-test.run", "^$ZED_SYMBOL$", "-test.v"]
+  },
+  {
+    "label": "test: whole package of current file",
+    "adapter": "Delve",
+    "request": "launch",
+    "mode": "test",
+    "program": "$ZED_DIRNAME",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "args": ["-test.v"]
+  }
+]
