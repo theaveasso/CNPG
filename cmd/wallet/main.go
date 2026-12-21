@@ -53,9 +53,14 @@ func main() {
 	mux.HandleFunc("GET /readyz", readyCheck)
 
 	srv := &http.Server{
-		Addr:              cfg.HttpAddr,
-		Handler:           mux,
+		Addr: cfg.HttpAddr,
+		Handler: httpx.Chain(mux,
+			httpx.RequestID,
+			httpx.AccessLog(logger),
+			httpx.Recover(logger),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
