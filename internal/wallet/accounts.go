@@ -18,6 +18,7 @@ type (
 	NewAccount     = walletdb.CreateAccountParams
 	Account        = walletdb.Account
 	AccountBalance = walletdb.AccountBalance
+	Kind           = walletdb.AccountKind
 )
 
 const (
