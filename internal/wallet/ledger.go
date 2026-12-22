@@ -61,29 +61,34 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 func (s *Store) PostTransaction(ctx context.Context, nt NewTransaction) (Transaction, error) {
 	var posted Transaction
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
-		journal, err := q.CreateTransaction(ctx, nt.Description)
-		if err != nil {
-			return fmt.Errorf("wallet: insert transaction: %w", err)
-		}
-		posted.Transaction = journal
-
-		for _, p := range nt.Postings {
-			e, err := q.CreateEntry(ctx, walletdb.CreateEntryParams{
-				TransactionID: journal.ID,
-				AccountID:     p.AccountID,
-				Direction:     p.Direction,
-				Amount:        p.Amount,
-				Currency:      p.Currency,
-			})
-			if err != nil {
-				return fmt.Errorf("wallet: insert entry: %w", err)
-			}
-			posted.Entries = append(posted.Entries, e)
-		}
-		return nil
+		var err error
+		posted, err = insertTransaction(ctx, q, nt)
+		return err
 	})
 	if err != nil {
-		return Transaction{}, fmt.Errorf("wallet: post transaction: %w", err)
+		return Transaction{}, fmt.Errorf("post transaction: %w", err)
+	}
+	return posted, nil
+}
+
+func insertTransaction(ctx context.Context, q *walletdb.Queries, nt NewTransaction) (Transaction, error) {
+	journal, err := q.CreateTransaction(ctx, nt.Description)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("create transaction: %w", err)
+	}
+	posted := Transaction{Transaction: journal}
+	for _, p := range nt.Postings {
+		entry, err := q.CreateEntry(ctx, walletdb.CreateEntryParams{
+			TransactionID: journal.ID,
+			AccountID:     p.AccountID,
+			Direction:     p.Direction,
+			Amount:        p.Amount,
+			Currency:      p.Currency,
+		})
+		if err != nil {
+			return Transaction{}, fmt.Errorf("create entry: %w", err)
+		}
+		posted.Entries = append(posted.Entries, entry)
 	}
 	return posted, nil
 }

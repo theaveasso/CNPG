@@ -16,6 +16,11 @@ type ValidationError struct {
 	Fields map[string]string
 }
 
+type RuleError struct {
+	Code    string
+	Message string
+}
+
 func (v *ValidationError) Add(field, problem string) {
 	if v.Fields == nil {
 		v.Fields = make(map[string]string)
@@ -33,4 +38,12 @@ func (v *ValidationError) Err() error {
 func (v *ValidationError) Error() string {
 	fields := slices.Sorted(maps.Keys(v.Fields))
 	return "invalid input: " + strings.Join(fields, ", ")
+}
+
+func NewRule(code, message string) *RuleError {
+	return &RuleError{Code: code, Message: message}
+}
+
+func (e *RuleError) Error() string {
+	return e.Message
 }
