@@ -6,6 +6,8 @@ import (
 	"math"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 )
 
@@ -42,18 +44,24 @@ func (s *Store) ListEntries(ctx context.Context, id uuid.UUID, before int64, lim
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
-	tx, err := s.pool.Begin(ctx)
+	return postgres.Retry(ctx, func() error {
+		return s.tryTx(ctx, fn)
+	})
+}
+
+func (s *Store) tryTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return fmt.Errorf("wallet: begin: %w", err)
+		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	if err := fn(s.q.WithTx(tx)); err != nil {
-		return fmt.Errorf("wallet: tx %w", err)
+		return fmt.Errorf("tx %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("wallet: commit: %w", err)
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
