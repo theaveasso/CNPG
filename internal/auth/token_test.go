@@ -1,0 +1,81 @@
+package auth
+
+import (
+	"crypto/ed25519"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
+)
+
+func newSigner(t *testing.T) *Signer {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	return NewSigner(key, 15*time.Minute)
+}
+
+func TestAccessToken(t *testing.T) {
+	t.Parallel()
+	signer, stranger := newSigner(t), newSigner(t)
+	verifier := authn.NewVerifier(signer.PublicKey())
+	userID, now := uuid.New(), time.Now()
+
+	sign := func(method jwt.SigningMethod, key any, change func(c *jwt.RegisteredClaims)) string {
+		c := jwt.RegisteredClaims{
+			Issuer:    authn.Issuer,
+			Audience:  jwt.ClaimStrings{authn.Audience},
+			Subject:   userID.String(),
+			ExpiresAt: jwt.NewNumericDate(now.Add(time.Minute)),
+		}
+		change(&c)
+		token := jwt.NewWithClaims(method, c)
+		token.Header["kid"] = authn.KeyID(signer.PublicKey())
+		signed, err := token.SignedString(key)
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		return signed
+	}
+	issued := func(s *Signer, at time.Time) string {
+		token, err := s.Sign(userID, at)
+		if err != nil {
+			t.Fatalf("sign: %v", err)
+		}
+		return token
+	}
+	same := func(*jwt.RegisteredClaims) {}
+
+	tests := []struct {
+		name, token string
+		valid       bool
+	}{
+		{"valid", issued(signer, now), true},
+		{"expired", issued(signer, now.Add(-time.Hour)), false},
+		{"other key", issued(stranger, now), false},
+		{"other key with our key id", sign(jwt.SigningMethodEdDSA, stranger.key, same), false},
+		{"no algorithm", sign(jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, same), false},
+		{"public key as shared secret", sign(jwt.SigningMethodHS256, []byte(signer.PublicKey()), same), false},
+		{"other issuer", sign(jwt.SigningMethodEdDSA, signer.key, func(c *jwt.RegisteredClaims) { c.Issuer = "x" }), false},
+		{"other audience", sign(jwt.SigningMethodEdDSA, signer.key, func(c *jwt.RegisteredClaims) { c.Audience = nil }), false},
+		{"no expiry", sign(jwt.SigningMethodEdDSA, signer.key, func(c *jwt.RegisteredClaims) { c.ExpiresAt = nil }), false},
+		{"subject is not a uuid", sign(jwt.SigningMethodEdDSA, signer.key, func(c *jwt.RegisteredClaims) { c.Subject = "bob" }), false},
+		{"garbage", "hello", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := verifier.Verify(tt.token)
+			if tt.valid && (err != nil || got != userID) {
+				t.Errorf("got %s, %v; want %s", got, err, userID)
+			}
+			if !tt.valid && !errors.Is(err, authn.ErrInvalidToken) {
+				t.Errorf("err = %v, want ErrInvalidToken", err)
+			}
+		})
+	}
+}

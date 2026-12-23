@@ -22,9 +22,15 @@ migrate-new:
 	$(if $(name),,$(error usage: make migrate-new name=add_something))
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
-.PHONY: run-wallet
+.PHONY: run-wallet run-auth keys
 
 -include .env
 export
 run-wallet:
 	go run ./cmd/wallet
+
+run-auth:
+	go run ./cmd/auth
+
+keys:
+	go run ./cmd/keygen
