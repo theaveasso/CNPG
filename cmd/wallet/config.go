@@ -15,6 +15,7 @@ type Config struct {
 	LogLevel        slog.Level
 	LogFormat       string
 	DatabaseUrl     string
+	RedisUrl        string
 	DbMaxConns      int
 }
 
@@ -24,6 +25,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		HttpAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		DatabaseUrl:     env.Required("WALLET_DATABASE_URL"),
+		RedisUrl:        env.Required("REDIS_URL"),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DbMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 	}

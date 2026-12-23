@@ -17,7 +17,7 @@ func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 		Error(w, r, fmt.Errorf("encode response: %w", err))
 		return
 	}
-	writeBody(w, status, body)
+	WriteBody(w, status, body)
 }
 
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -32,7 +32,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return nil
 }
 
-func writeBody(w http.ResponseWriter, status int, body []byte) {
+func WriteBody(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	w.Write(append(body, '\n'))
@@ -40,6 +40,10 @@ func writeBody(w http.ResponseWriter, status int, body []byte) {
 
 func badRequest(msg string) error {
 	return &requestError{http.StatusBadRequest, "bad_request", msg}
+}
+
+func NewError(status int, code, message string) error {
+	return &requestError{status: status, code: code, msg: message}
 }
 
 func decodeError(err error) error {

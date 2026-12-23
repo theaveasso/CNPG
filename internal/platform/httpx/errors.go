@@ -45,7 +45,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 func writeError(w http.ResponseWriter, r *http.Request, status int, d errorDetail) {
 	d.RequestID = RequestIDFrom(r.Context())
 	body, _ := json.Marshal(errorBody{Error: d})
-	writeBody(w, status, body)
+	WriteBody(w, status, body)
 }
 
 func classify(err error) (int, string) {

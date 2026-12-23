@@ -14,8 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/wallet"
 )
 
@@ -49,12 +51,24 @@ func main() {
 	}
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
+	rdb, err := redis.NewClient(cfg.RedisUrl)
+	if err != nil {
+		logger.Error("connect to redis", "error", err)
+		os.Exit(1)
+	}
+	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		logger.Warn("redish unreachable using postgres only", "err", err)
+	} else {
+		logger.Info("connect to redis")
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
 	mux.HandleFunc("GET /readyz", readyCheck)
 
 	svc := wallet.NewService(wallet.NewStore(pool))
-	wallet.NewHandler(svc).Register(mux)
+	keys := idempotency.NewStore(pool, rdb)
+	wallet.NewHandler(svc, keys).Register(mux)
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -71,6 +85,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go keys.Cleanup(ctx, time.Hour)
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
@@ -91,7 +107,8 @@ func main() {
 	logger.Info("server stopped")
 
 	pool.Close()
-	logger.Info("database pool closed")
+	rdb.Close()
+	logger.Info("database pool and redis closed")
 }
 
 func healthCheck(w http.ResponseWriter, r *http.Request) {

@@ -44,6 +44,9 @@ func (s *Store) ListEntries(ctx context.Context, id uuid.UUID, before int64, lim
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	if s.tx != nil {
+		return fn(s.q)
+	}
 	return postgres.Retry(ctx, func() error {
 		return s.tryTx(ctx, fn)
 	})

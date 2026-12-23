@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 )
 
@@ -44,18 +45,19 @@ func NewService(store *Store) *Service {
 	return &Service{store: store}
 }
 
-func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (Account, error) {
+func (s *Service) WithTx(tx pgx.Tx) *Service {
+	return &Service{store: s.store.WithTx(tx)}
+}
+
+func (s *Service) CreateWallet(ctx context.Context, id, currency string) (Account, error) {
 	var v apperr.ValidationError
-	owner, err := uuid.Parse(ownerID)
-	if err != nil || owner == uuid.Nil {
-		v.Add("owner_id", "must be a UUID")
-	}
+	uid := checkUUID("owner_id", id, &v)
 	checkCurrency(currency, &v)
 	if err := v.Err(); err != nil {
 		return Account{}, err
 	}
 
-	_, err = s.store.GetSettlementAccount(ctx, SettlementAccount, currency)
+	_, err := s.store.GetSettlementAccount(ctx, SettlementAccount, currency)
 	if errors.Is(err, ErrAccountNotFound) {
 		v.Add("currency", "unsupported currency")
 		return Account{}, v.Err()
@@ -66,7 +68,7 @@ func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (A
 
 	acc, err := s.store.CreateAccount(ctx, NewAccount{
 		Kind:          KindWallet,
-		OwnerID:       &owner,
+		OwnerID:       &uid,
 		Name:          currency + " wallet",
 		Currency:      currency,
 		NormalBalance: Credit,
