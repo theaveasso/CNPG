@@ -77,7 +77,7 @@ func (v *Verifier) keyFor(t *jwt.Token) (any, error) {
 
 func (v *Verifier) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, ok := bearerToken(r)
+		token, ok := bearerToken(r.Header.Get("Authorization"))
 		if !ok {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			httpx.Error(w, r, ErrMissingToken)
@@ -96,8 +96,8 @@ func (v *Verifier) Require(next http.Handler) http.Handler {
 	})
 }
 
-func bearerToken(r *http.Request) (string, bool) {
-	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+func bearerToken(header string) (string, bool) {
+	scheme, token, _ := strings.Cut(header, " ")
 	return token, strings.EqualFold(scheme, "Bearer") && token != ""
 }
 

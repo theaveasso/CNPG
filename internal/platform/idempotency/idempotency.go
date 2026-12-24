@@ -29,11 +29,14 @@ type Key struct {
 }
 
 func NewKey(r *http.Request, scope string, req any) (Key, error) {
-	value := r.Header.Get(KeyHeader)
+	return BuildKey(r.Method, r.URL.Path, scope, r.Header.Get(KeyHeader), req)
+}
+
+func BuildKey(method, path, scope, value string, req any) (Key, error) {
 	if value == "" || len(value) > maxKeyLength {
 		return Key{}, ErrKeyRequired
 	}
-	fp, err := fingerprint(r.Method, r.URL.Path, req)
+	fp, err := fingerprint(method, path, req)
 	if err != nil {
 		return Key{}, err
 	}

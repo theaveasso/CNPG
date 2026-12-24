@@ -10,24 +10,28 @@ import (
 
 type Config struct {
 	Env             string
-	HttpAddr        string
+	HTTPAddr        string
+	GRPCAddr        string
 	ShutdownTimeout time.Duration
 	LogLevel        slog.Level
 	LogFormat       string
-	DatabaseUrl     string
+	DBUrl           string
+	DBMaxConns      int
 	RedisUrl        string
-	DbMaxConns      int
+	PublicKeyFile   string
 }
 
 func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
-		HttpAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		GRPCAddr:        env.String("WALLET_GRPC_ADDR", ":9081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
-		DatabaseUrl:     env.Required("WALLET_DATABASE_URL"),
+		DBUrl:           env.Required("WALLET_DATABASE_URL"),
+		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 		RedisUrl:        env.Required("REDIS_URL"),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
-		DbMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
+		PublicKeyFile:   env.Required("AUTH_PUBLIC_KEY_FILE"),
 	}
 
 	format := "text"
@@ -36,7 +40,7 @@ func loadConfig(env *config.Env) (Config, error) {
 	}
 	c.LogFormat = env.OneOf("LOG_FORMAT", format, "text", "json")
 
-	if c.DbMaxConns < 1 || c.DbMaxConns > 100 {
+	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
 	}
 	return c, env.Err()

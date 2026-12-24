@@ -5,20 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/wallet"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
 )
 
 var logger *slog.Logger
@@ -44,7 +52,7 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
-	pool, err = postgres.NewPool(context.Background(), cfg.DatabaseUrl, int32(cfg.DbMaxConns))
+	pool, err = postgres.NewPool(context.Background(), cfg.DBUrl, int32(cfg.DBMaxConns))
 	if err != nil {
 		logger.Error("connect to postgres", "error", err)
 		os.Exit(1)
@@ -62,18 +70,34 @@ func main() {
 		logger.Info("connect to redis")
 	}
 
+	pubKey, err := authn.LoadPublicKey(cfg.PublicKeyFile)
+	if err != nil {
+		logger.Error("load auth public key", "err", err)
+		os.Exit(1)
+	}
+	verifier := authn.NewVerifier(pubKey)
+
+	svc := wallet.NewService(wallet.NewStore(pool))
+	keys := idempotency.NewStore(pool, rdb)
+
+	grpcSrv := grpcx.NewServer(logger, verifier.UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName))
+	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, keys))
+	healthSrv := health.NewServer()
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
+	if cfg.Env == "dev" {
+		reflection.Register(grpcSrv)
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
 	mux.HandleFunc("GET /readyz", readyCheck)
 
-	svc := wallet.NewService(wallet.NewStore(pool))
-	keys := idempotency.NewStore(pool, rdb)
 	wallet.NewHandler(svc, keys).Register(mux)
 
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{
-		Addr: cfg.HttpAddr,
+		Addr: cfg.HTTPAddr,
 		Handler: httpx.Chain(mux,
 			httpx.RequestID,
 			httpx.AccessLog(logger),
@@ -96,14 +120,37 @@ func main() {
 		}
 	}()
 
+	lis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("grpc listen", "err", err)
+		os.Exit(1)
+	}
+	go func() {
+		logger.Info("wallet grpc listening", "addr", cfg.GRPCAddr)
+		if err := grpcSrv.Serve(lis); err != nil {
+			logger.Error("grpc server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	<-ctx.Done()
 	logger.Info("shutdown gracefully")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
+
+	healthSrv.Shutdown()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("shutdown failed", "err", err)
+		}
+	})
+	wg.Go(func() {
+		grpcx.Shutdown(shutdownCtx, grpcSrv)
+	})
+
+	wg.Wait()
 	logger.Info("server stopped")
 
 	pool.Close()

@@ -15,12 +15,7 @@ type requestIDKey struct{}
 
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(RequestIDHeader)
-		if !validRequestID(id) {
-			id = rand.Text()
-		}
-		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-		ctx = logging.With(ctx, slog.String("request_id", id))
+		ctx, id := WithRequestID(r.Context(), r.Header.Get(RequestIDHeader))
 		w.Header().Set(RequestIDHeader, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -43,4 +38,12 @@ func validRequestID(id string) bool {
 		}
 	}
 	return true
+}
+
+func WithRequestID(ctx context.Context, id string) (context.Context, string) {
+	if !validRequestID(id) {
+		id = rand.Text()
+	}
+	ctx = context.WithValue(ctx, requestIDKey{}, id)
+	return logging.With(ctx, slog.String("request_id", id)), id
 }
