@@ -44,36 +44,41 @@ func (s *GRPCServer) GetBalance(ctx context.Context, req *walletv1.GetBalanceReq
 }
 
 func (s *GRPCServer) Transfer(ctx context.Context, req *walletv1.TransferRequest) (*walletv1.TransferResponse, error) {
-	from, to := req.GetFromWalletId(), req.GetToWalletId()
-	amount := Money{Amount: req.GetAmount().GetAmountMinor(), Currency: req.GetAmount().GetCurrency()}
-
-	key, err := transferKey(ctx, req.GetIdempotencyKey(), from, to, amount)
-	if err != nil {
-		return nil, err
-	}
-	stored, err := s.keys.Run(ctx, key, func(tx pgx.Tx) (idempotency.Response, error) {
-		tr, err := s.svc.As(caller(ctx)).WithTx(tx).Transfer(ctx, from, to, amount)
+	resp := &walletv1.TransferResponse{}
+	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
+		tr, err := svc.Transfer(ctx, req.GetFromWalletId(), req.GetToWalletId(), fromProtoMoney(req.GetAmount()))
 		if err != nil {
-			return idempotency.Response{}, err
+			return nil, err
 		}
-		body, err := proto.Marshal(toTransfer(tr))
-		if err != nil {
-			return idempotency.Response{}, fmt.Errorf("encode response: %w", err)
-		}
-		return idempotency.Response{Status: int(codes.OK), Body: body}, nil
+		return toProtoTransfer(tr), nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	return resp, nil
+}
 
-	if stored.Replayed {
-		grpc.SetHeader(ctx, metadata.Pairs(idempotency.ReplayedHeader, "true"))
-	}
-	resp := &walletv1.TransferResponse{}
-	if err := proto.Unmarshal(stored.Body, resp); err != nil {
-		return nil, fmt.Errorf("decode stored response: %w", err)
+func (s *GRPCServer) Deposit(ctx context.Context, req *walletv1.DepositRequest) (*walletv1.DepositResponse, error) {
+	resp := &walletv1.DepositResponse{}
+	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
+		d, err := svc.Deposit(ctx, req.GetWalletId(), fromProtoMoney(req.GetAmount()))
+		if err != nil {
+			return nil, err
+		}
+		return toProtoDeposit(d, req.GetWalletId(), fromProtoMoney(req.GetAmount())), nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return resp, nil
+}
+
+func (s *GRPCServer) CreateWallet(ctx context.Context, req *walletv1.CreateWalletRequest) (*walletv1.CreateWalletResponse, error) {
+	acc, err := s.svc.CreateWallet(ctx, caller(ctx).String(), req.GetCurrency())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.CreateWalletResponse{Wallet: toProtoWallet(acc)}, nil
 }
 
 func toProtoWallet(acc Account) *walletv1.Wallet {
@@ -95,7 +100,14 @@ func toProtoMoney(m Money) *walletv1.Money {
 	}
 }
 
-func toTransfer(t Transfer) *walletv1.TransferResponse {
+func fromProtoMoney(m *walletv1.Money) Money {
+	return Money{
+		Amount:   m.GetAmountMinor(),
+		Currency: m.GetCurrency(),
+	}
+}
+
+func toProtoTransfer(t Transfer) *walletv1.TransferResponse {
 	return &walletv1.TransferResponse{
 		TransactionId: t.TransactionID.String(),
 		FromWalletId:  t.From.String(),
@@ -105,15 +117,56 @@ func toTransfer(t Transfer) *walletv1.TransferResponse {
 	}
 }
 
-func transferKey(ctx context.Context, value, from, to string, amount Money) (idempotency.Key, error) {
+func toProtoDeposit(d Transaction, wid string, amount Money) *walletv1.DepositResponse {
+	return &walletv1.DepositResponse{
+		TransactionId: d.Transaction.ID.String(),
+		WalletId:      wid,
+		Amount:        toProtoMoney(amount),
+		CreateTime:    timestamppb.New(d.Transaction.CreatedAt),
+	}
+}
+
+func requestKey(ctx context.Context, req keyedRequest) (idempotency.Key, error) {
 	userID, ok := authn.UserID(ctx)
 	if !ok {
 		return idempotency.Key{}, authn.ErrMissingToken
 	}
-	req := struct {
-		From   string
-		To     string
-		Amount Money
-	}{from, to, amount}
-	return idempotency.BuildKey("grpc", walletv1.WalletService_Transfer_FullMethodName, userID.String(), value, req)
+	method, _ := grpc.Method(ctx)
+	return idempotency.BuildKey("grpc", method, userID.String(), req.GetIdempotencyKey(), req)
+}
+
+type keyedRequest interface {
+	proto.Message
+	GetIdempotencyKey() string
+}
+
+func (s *GRPCServer) once(ctx context.Context, req keyedRequest, resp proto.Message, do func(svc *Service) (proto.Message, error)) error {
+	key, err := requestKey(ctx, req)
+	if err != nil {
+		return err
+	}
+
+	stored, err := s.keys.Run(ctx, key, func(tx pgx.Tx) (idempotency.Response, error) {
+		out, err := do(s.svc.As(caller(ctx)).WithTx(tx))
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+		body, err := proto.Marshal(out)
+		if err != nil {
+			return idempotency.Response{}, fmt.Errorf("encode response: %w", err)
+		}
+		return idempotency.Response{Status: int(codes.OK), Body: body}, nil
+	})
+	if err != nil {
+		return err
+	}
+
+	if stored.Replayed {
+		grpc.SetHeader(ctx, metadata.Pairs(idempotency.ReplayedHeader, "true"))
+	}
+
+	if err := proto.Unmarshal(stored.Body, resp); err != nil {
+		return fmt.Errorf("decode stored response: %w", err)
+	}
+	return nil
 }

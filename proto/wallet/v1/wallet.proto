@@ -11,6 +11,10 @@ service WalletService {
     rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
 
     rpc Transfer(TransferRequest) returns (TransferResponse);
+
+    rpc Deposit(DepositRequest) returns (DepositResponse);
+
+    rpc CreateWallet(CreateWalletRequest) returns (CreateWalletResponse);
 }
 
 message Money {
@@ -55,4 +59,25 @@ message TransferResponse {
     string to_wallet_id = 3;
     Money amount = 4;
     google.protobuf.Timestamp create_time = 5;
+}
+
+message DepositRequest {
+    string idempotency_key = 1;
+    string wallet_id = 2;
+    Money amount = 3;
+}
+
+message DepositResponse {
+    string transaction_id = 1;
+    string wallet_id = 2;
+    Money amount = 3;
+    google.protobuf.Timestamp create_time = 4;
+}
+
+message CreateWalletRequest {
+    string currency = 1;
+}
+
+message CreateWalletResponse {
+    Wallet wallet = 1;
 }
