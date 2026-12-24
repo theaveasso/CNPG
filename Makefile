@@ -22,7 +22,16 @@ migrate-new:
 	$(if $(name),,$(error usage: make migrate-new name=add_something))
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
+.PHONY: generate
+
+generate:
+	@sqlc generate
+	@buf lint
+	@buf generate
+
 .PHONY: run-wallet run-auth keys
+
+
 
 -include .env
 export
