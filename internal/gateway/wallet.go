@@ -39,6 +39,17 @@ type (
 		WalletID string `json:"wallet_id"`
 		Balance  money  `json:"balance"`
 	}
+	entryResponse struct {
+		ID            int64     `json:"id"`
+		TransactionID string    `json:"transaction_id"`
+		Direction     string    `json:"direction"`
+		Amount        money     `json:"amount"`
+		CreatedAt     time.Time `json:"created_at"`
+	}
+	entriesResponse struct {
+		Entries    []entryResponse `json:"entries"`
+		NextCursor string          `json:"next_cursor,omitempty"`
+	}
 	depositResponse struct {
 		TransactionID string    `json:"transaction_id"`
 		WalletID      string    `json:"wallet_id"`
@@ -53,6 +64,11 @@ type (
 		CreatedAt     time.Time `json:"created_at"`
 	}
 )
+
+var directions = map[walletv1.EntryDirection]string{
+	walletv1.EntryDirection_ENTRY_DIRECTION_DEBIT:  "debit",
+	walletv1.EntryDirection_ENTRY_DIRECTION_CREDIT: "credit",
+}
 
 type walletHandler struct {
 	client *walletclient.Client
@@ -90,6 +106,25 @@ func (h *walletHandler) getBalance(w http.ResponseWriter, r *http.Request) error
 	}
 
 	httpx.WriteJSON(w, r, http.StatusOK, balanceResponse{WalletID: resp.GetWalletId(), Balance: fromProtoMoney(resp.GetBalance())})
+	return nil
+}
+
+func (h *walletHandler) listEntries(w http.ResponseWriter, r *http.Request) error {
+	limit, err := httpx.QueryInt(r, "limit", 0)
+	if err != nil {
+		return err
+	}
+
+	resp, err := h.client.ListEntries(withCallerToken(r), &walletv1.ListEntriesRequest{
+		WalletId: r.PathValue("id"),
+		Cursor:   r.URL.Query().Get("cursor"),
+		Limit:    int64(limit),
+	})
+	if err != nil {
+		return err
+	}
+
+	httpx.WriteJSON(w, r, http.StatusOK, toEntries(resp))
 	return nil
 }
 
@@ -170,6 +205,23 @@ func toWallet(w *walletv1.Wallet) walletResponse {
 		Currency:  w.GetCurrency(),
 		CreatedAt: w.GetCreateTime().AsTime(),
 	}
+}
+
+func toEntries(resp *walletv1.ListEntriesResponse) entriesResponse {
+	out := entriesResponse{
+		Entries:    make([]entryResponse, len(resp.GetEntries())),
+		NextCursor: resp.GetNextCursor(),
+	}
+	for i, e := range resp.GetEntries() {
+		out.Entries[i] = entryResponse{
+			ID:            e.GetId(),
+			TransactionID: e.GetTransactionId(),
+			Direction:     directions[e.GetDirection()],
+			Amount:        fromProtoMoney(e.GetAmount()),
+			CreatedAt:     e.GetCreateTime().AsTime(),
+		}
+	}
+	return out
 }
 
 func toProtoMoney(m money) *walletv1.Money {

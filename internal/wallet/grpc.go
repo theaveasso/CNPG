@@ -43,6 +43,18 @@ func (s *GRPCServer) GetBalance(ctx context.Context, req *walletv1.GetBalanceReq
 		Balance:  toProtoMoney(Money{Amount: b.Balance, Currency: b.Currency})}, nil
 }
 
+func (s *GRPCServer) ListEntries(ctx context.Context, req *walletv1.ListEntriesRequest) (*walletv1.ListEntriesResponse, error) {
+	limit := int(req.GetLimit())
+	if limit == 0 {
+		limit = DefaultPageSize
+	}
+	page, err := s.svc.As(caller(ctx)).ListEntries(ctx, req.GetWalletId(), req.GetCursor(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return toProtoEntries(page), nil
+}
+
 func (s *GRPCServer) Transfer(ctx context.Context, req *walletv1.TransferRequest) (*walletv1.TransferResponse, error) {
 	resp := &walletv1.TransferResponse{}
 	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
@@ -91,6 +103,34 @@ func toProtoWallet(acc Account) *walletv1.Wallet {
 		w.OwnerId = acc.OwnerID.String()
 	}
 	return w
+}
+
+func toProtoEntries(page EntryPage) *walletv1.ListEntriesResponse {
+	out := &walletv1.ListEntriesResponse{
+		Entries:    make([]*walletv1.Entry, len(page.Entries)),
+		NextCursor: page.NextCursor,
+	}
+	for i, e := range page.Entries {
+		out.Entries[i] = &walletv1.Entry{
+			Id:            e.ID,
+			TransactionId: e.TransactionID.String(),
+			Direction:     toProtoDirection(e.Direction),
+			Amount:        toProtoMoney(Money{Amount: e.Amount, Currency: e.Currency}),
+			CreateTime:    timestamppb.New(e.CreatedAt),
+		}
+	}
+	return out
+}
+
+func toProtoDirection(d Direction) walletv1.EntryDirection {
+	switch d {
+	case Debit:
+		return walletv1.EntryDirection_ENTRY_DIRECTION_DEBIT
+	case Credit:
+		return walletv1.EntryDirection_ENTRY_DIRECTION_CREDIT
+	default:
+		return walletv1.EntryDirection_ENTRY_DIRECTION_UNSPECIFIED
+	}
 }
 
 func toProtoMoney(m Money) *walletv1.Money {

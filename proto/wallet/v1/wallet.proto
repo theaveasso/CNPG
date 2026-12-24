@@ -10,6 +10,8 @@ service WalletService {
 
     rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
 
+    rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+
     rpc Transfer(TransferRequest) returns (TransferResponse);
 
     rpc Deposit(DepositRequest) returns (DepositResponse);
@@ -72,6 +74,31 @@ message DepositResponse {
     string wallet_id = 2;
     Money amount = 3;
     google.protobuf.Timestamp create_time = 4;
+}
+
+enum EntryDirection {
+    ENTRY_DIRECTION_UNSPECIFIED = 0;
+    ENTRY_DIRECTION_DEBIT = 1;
+    ENTRY_DIRECTION_CREDIT = 2;
+}
+
+message Entry {
+    int64 id = 1;
+    string transaction_id = 2;
+    EntryDirection direction = 3;
+    Money amount = 4;
+    google.protobuf.Timestamp create_time = 5;
+}
+
+message ListEntriesRequest {
+    string wallet_id = 1;
+    string cursor = 2;
+    int64 limit = 3;
+}
+
+message ListEntriesResponse {
+    repeated Entry entries = 1;
+    string next_cursor = 2;
 }
 
 message CreateWalletRequest {

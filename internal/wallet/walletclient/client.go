@@ -15,7 +15,8 @@ const serviceConfig = `{
 	"methodConfig": [{
 		"name": [
 			{"service": "wallet.v1.WalletService", "method": "GetWallet"},
-			{"service": "wallet.v1.WalletService", "method": "GetBalance"}
+			{"service": "wallet.v1.WalletService", "method": "GetBalance"},
+			{"service": "wallet.v1.WalletService", "method": "ListEntries"}
 		],
 		"retryPolicy": {
 			"maxAttempts": 3,
