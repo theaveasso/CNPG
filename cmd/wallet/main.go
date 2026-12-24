@@ -88,12 +88,13 @@ func main() {
 		reflection.Register(grpcSrv)
 	}
 
+	api := http.NewServeMux()
+	wallet.NewHandler(svc, keys).Register(api)
+
 	mux := http.NewServeMux()
+	mux.Handle("/v1/", verifier.Require(api))
 	mux.HandleFunc("GET /healthz", healthCheck)
 	mux.HandleFunc("GET /readyz", readyCheck)
-
-	wallet.NewHandler(svc, keys).Register(mux)
-
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{

@@ -26,6 +26,7 @@ const (
 
 type Service struct {
 	store *Store
+	user  *uuid.UUID
 }
 
 type EntryPage struct {
@@ -45,8 +46,23 @@ func NewService(store *Store) *Service {
 	return &Service{store: store}
 }
 
+func (s *Service) As(user uuid.UUID) *Service {
+	return &Service{store: s.store, user: &user}
+}
+
+func (s *Service) anyone() *Service {
+	return &Service{store: s.store}
+}
+
+func (s *Service) sees(acc Account) bool {
+	if acc.Kind != KindWallet {
+		return false
+	}
+	return s.user == nil || (acc.OwnerID != nil && *acc.OwnerID == *s.user)
+}
+
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx)}
+	return &Service{store: s.store.WithTx(tx), user: s.user}
 }
 
 func (s *Service) CreateWallet(ctx context.Context, id, currency string) (Account, error) {
@@ -168,7 +184,7 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 	if err != nil {
 		return Transfer{}, err
 	}
-	to, err := s.walletField(ctx, "to", toID, &v)
+	to, err := s.anyone().walletField(ctx, "to", toID, &v)
 	if err != nil {
 		return Transfer{}, err
 	}
@@ -217,7 +233,7 @@ func decodeCursor(cursor string) (int64, error) {
 
 func (s *Service) wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.store.GetAccount(ctx, id)
-	if errors.Is(err, ErrAccountNotFound) || (err == nil && acc.Kind != KindWallet) {
+	if errors.Is(err, ErrAccountNotFound) || (err == nil && !s.sees(acc)) {
 		return Account{}, ErrWalletNotFound
 	}
 	return acc, err

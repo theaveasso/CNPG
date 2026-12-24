@@ -1,9 +1,12 @@
 package wallet
 
 import (
+	"context"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 )
@@ -28,7 +31,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		OwnerID  string `json:"owner_id"`
 		Currency string `json:"currency"`
 	}
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
@@ -36,7 +38,7 @@ func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return h.idempotent(w, r, req, func(svc *Service) (idempotency.Response, error) {
-		acc, err := svc.CreateWallet(r.Context(), req.OwnerID, req.Currency)
+		acc, err := svc.CreateWallet(r.Context(), caller(r.Context()).String(), req.Currency)
 		if err != nil {
 			return idempotency.Response{}, err
 		}
@@ -50,7 +52,7 @@ func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
-	acc, err := h.svc.Wallet(r.Context(), r.PathValue("id"))
+	acc, err := h.as(r).Wallet(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -59,7 +61,7 @@ func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
-	ab, err := h.svc.Balance(r.Context(), r.PathValue("id"))
+	ab, err := h.as(r).Balance(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	page, err := h.svc.ListEntries(r.Context(), walletID, r.URL.Query().Get("cursor"), limit)
+	page, err := h.as(r).ListEntries(r.Context(), walletID, r.URL.Query().Get("cursor"), limit)
 	if err != nil {
 		return err
 	}
@@ -119,18 +121,23 @@ func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
 	})
 }
 
-func caller(*http.Request) string {
-	return "anonymous"
+func caller(ctx context.Context) uuid.UUID {
+	uid, _ := authn.UserID(ctx)
+	return uid
+}
+
+func (h *Handler) as(r *http.Request) *Service {
+	return h.svc.As(caller(r.Context()))
 }
 
 func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, req any, do func(svc *Service) (idempotency.Response, error)) error {
-	key, err := idempotency.NewKey(r, caller(r), req)
+	key, err := idempotency.NewKey(r, caller(r.Context()).String(), req)
 	if err != nil {
 		return err
 	}
 
 	resp, err := h.keys.Run(r.Context(), key, func(tx pgx.Tx) (idempotency.Response, error) {
-		return do(h.svc.WithTx(tx))
+		return do(h.as(r).WithTx(tx))
 	})
 	if err != nil {
 		return err
