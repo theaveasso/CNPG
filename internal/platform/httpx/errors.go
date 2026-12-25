@@ -38,6 +38,9 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	if status >= 500 {
 		slog.ErrorContext(r.Context(), "request failed", "err", err)
 		d.Message = "internal server error"
+		if reqErr, ok := errors.AsType[*requestError](err); ok {
+			d.Message = reqErr.msg
+		}
 	}
 	writeError(w, r, status, d)
 }

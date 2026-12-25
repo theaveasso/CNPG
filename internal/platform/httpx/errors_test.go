@@ -49,6 +49,7 @@ func TestError(t *testing.T) {
 		{"unauthenticated", fmt.Errorf("%w: bad token", apperr.ErrUnauthenticated), 401, "unauthenticated", "unauthenticated: bad token"},
 		{"validation", invalid.Err(), 422, "invalid_input", "invalid input: amount"},
 		{"internal", errors.New("dial tcp 10.0.0.7:5432: refused"), 500, "internal", "internal server error"},
+		{"upstream down", fmt.Errorf("%w: dial tcp 10.0.0.7:9081: refused", httpx.NewError(502, "upstream_unavailable", "the service is unavailable")), 502, "upstream_unavailable", "the service is unavailable"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
