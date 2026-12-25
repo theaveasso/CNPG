@@ -134,25 +134,9 @@ func (s *Store) EndSession(ctx context.Context, tokenHash []byte) error {
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(q *authdb.Queries) error) error {
-	return postgres.Retry(ctx, func() error {
-		return s.tryTx(ctx, fn)
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(s.q.WithTx(tx))
 	})
-}
-
-func (s *Store) tryTx(ctx context.Context, fn func(q *authdb.Queries) error) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	if err := fn(s.q.WithTx(tx)); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
 }
 
 func toUser(u authdb.User) User {
