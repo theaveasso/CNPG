@@ -18,6 +18,7 @@ type Config struct {
 	DBUrl           string
 	DBMaxConns      int
 	RedisUrl        string
+	NatsUrl         string
 	PublicKeyFile   string
 }
 
@@ -29,9 +30,10 @@ func loadConfig(env *config.Env) (Config, error) {
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		DBUrl:           env.Required("WALLET_DATABASE_URL"),
 		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
-		RedisUrl:        env.Required("REDIS_URL"),
+		RedisUrl:        env.Required("WALLET_REDIS_URL"),
+		NatsUrl:         env.Required("WALLET_NATS_URL"),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
-		PublicKeyFile:   env.Required("AUTH_PUBLIC_KEY_FILE"),
+		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
 	}
 
 	format := "text"

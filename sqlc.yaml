@@ -48,3 +48,13 @@ sql:
           out: internal/auth/authdb
           sql_package: pgx/v5
           overrides: *overrides
+
+    - engine: postgresql
+      schema: db/wallet/migrations/000004_outbox.up.sql
+      queries: db/outbox/queries
+      gen:
+        go:
+          package: outboxdb
+          out: internal/platform/outbox/outboxdb
+          sql_package: pgx/v5
+          overrides: *overrides

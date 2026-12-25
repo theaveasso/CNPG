@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go/jetstream"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
@@ -21,9 +22,12 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/natsx"
+	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/wallet"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -70,6 +74,22 @@ func main() {
 		logger.Info("connect to redis")
 	}
 
+	nc, err := natsx.Connect(cfg.NatsUrl, "wallet", logger)
+	if err != nil {
+		logger.Error("connect to nats", "error", err)
+		os.Exit(1)
+	}
+	js, err := jetstream.New(nc)
+	if err != nil {
+		logger.Error("jetstream new", "error", err)
+		os.Exit(1)
+	}
+	if err := natsx.EnsureStream(context.Background(), js, walletevents.StreamConfig()); err != nil {
+		logger.Error("connect to nats", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("connect to nats", "stream", walletevents.Stream)
+
 	pubKey, err := authn.LoadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
 		logger.Error("load auth public key", "err", err)
@@ -113,6 +133,13 @@ func main() {
 
 	go keys.Cleanup(ctx, time.Hour)
 
+	relayCtx, stopRelay := context.WithCancel(context.Background())
+	defer stopRelay()
+	var relay sync.WaitGroup
+	relay.Go(func() {
+		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+	})
+
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -154,6 +181,11 @@ func main() {
 	wg.Wait()
 	logger.Info("server stopped")
 
+	stopRelay()
+	relay.Wait()
+	logger.Info("outbox relay stopped")
+
+	nc.Close()
 	pool.Close()
 	rdb.Close()
 	logger.Info("database pool and redis closed")
