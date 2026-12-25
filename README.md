@@ -1,1 +1,161 @@
-# CNGP
+# CNPG
+
+A payments backend in Go: wallets, deposits and transfers on a double-entry ledger, split into services that stay correct when requests repeat, collide or fail halfway.
+
+**What it guarantees**
+
+| When this happens | The result |
+|---|---|
+| The same deposit arrives 10 times at once | the money arrives once, and the rest get the saved response |
+| 20 transfers of $10 race for a $50 wallet | exactly 5 succeed, and the balance never goes below zero |
+| The message broker is down | money still moves, and events go out when it's back |
+| Redis is down | requests still work, more slowly and without rate limits |
+| A service gets `SIGTERM` | it finishes the requests in progress, then closes its connections |
+
+The reasoning behind each part: [What a Go server needs before you trust it with money](https://theaveasso.github.io/theaveasso/blog/production-ready-go-server/).
+
+## Architecture
+
+```mermaid
+flowchart TD
+    client["Client"] -- "HTTP + JSON" --> gw["Gateway :8080"]
+    gw -- "HTTP" --> auth["Auth :8082"]
+    gw -- "gRPC" --> wallet["Wallet :9081"]
+    gw -- "rate limits" --> redis[("Redis")]
+    auth --> adb[("Postgres: auth")]
+    wallet -- "ledger, idempotency keys, outbox" --> wdb[("Postgres: wallet")]
+    wallet -- "response cache" --> redis
+    wdb -- "outbox relay" --> nats["NATS JetStream"]
+    nats --> log["eventlog"]
+```
+
+| Service | Job |
+|---|---|
+| **gateway** | The public API: checks tokens, limits requests, handles CORS, forwards to the services |
+| **auth** | Accounts, passwords, access tokens and refresh tokens |
+| **wallet** | The ledger, transfers, idempotency and events |
+| **eventlog** | A small durable consumer that prints wallet events |
+
+## What's inside
+
+**Correct money**
+- Double-entry ledger. Postgres itself rejects a transaction that doesn't balance, or any change to past entries.
+- Row locks taken in a fixed order, so transfers can't overdraw or deadlock each other. Transactions retry on serialization failures.
+- Idempotency keys, saved in the same transaction as the money.
+
+**Reliable services**
+- Transactional outbox with a relay to NATS JetStream: no lost events, and no events about money that never moved.
+- gRPC with deadlines, a retry budget, and retries only on calls that are safe to repeat.
+- Ordered graceful shutdown, separate liveness and readiness checks, and time limits on servers and calls.
+
+**A safe edge**
+- Token-bucket rate limits in Redis, shared by every gateway: per IP on login, per user after it.
+- Ed25519 access tokens that each service verifies by itself.
+- Refresh tokens that work once. Reusing an old one revokes the session.
+- Argon2id passwords, with a limit on how many are hashed at a time.
+
+**Easy to operate**
+- Structured logs, with one request ID followed across HTTP and gRPC.
+- One error format for the whole API. Internal details go to the logs, not to clients.
+- Settings checked at startup, with every problem reported at once.
+
+**Built with** Go, PostgreSQL (pgx, sqlc), Redis, NATS JetStream, gRPC (buf) and Docker Compose.
+
+## Run it
+
+You need Go 1.27+, Docker, Make and [golang-migrate](https://github.com/golang-migrate/migrate).
+
+```bash
+cp .env.example .env
+docker compose up -d --wait
+make keys
+make migrate-up SERVICE=wallet
+make migrate-up SERVICE=auth
+```
+
+Then start each of these in its own terminal, in this order:
+
+```bash
+make run-auth
+make run-wallet
+make run-gateway
+make run-eventlog
+```
+
+## Try it
+
+These commands use [jq](https://jqlang.org).
+
+```bash
+API=http://localhost:8080
+JSON='Content-Type: application/json'
+LOGIN='{"email":"alice@example.com","password":"correct horse battery"}'
+
+curl -s $API/v1/auth/register -H "$JSON" -d "$LOGIN"
+TOKEN=$(curl -s $API/v1/auth/login -H "$JSON" -d "$LOGIN" | jq -r .access_token)
+WALLET=$(curl -s $API/v1/wallets -H "Authorization: Bearer $TOKEN" -H "$JSON" \
+  -d '{"currency":"USD"}' | jq -r .id)
+```
+
+Send the same $50 deposit ten times at once, then look at the balance. Amounts are in cents:
+
+```bash
+for i in $(seq 10); do
+  curl -s $API/v1/wallets/$WALLET/deposits \
+    -H "Authorization: Bearer $TOKEN" -H "$JSON" -H "Idempotency-Key: deposit-1" \
+    -d '{"amount":5000,"currency":"USD"}' &
+done; wait
+
+curl -s $API/v1/wallets/$WALLET/balance -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{"wallet_id":"b7cc4296-d9c5-4b8c-8796-615cfa40b295","balance":{"amount":5000,"currency":"USD"}}
+```
+
+The `eventlog` terminal shows one deposit, not ten:
+
+```
+#11 07:03:36 wallet.deposit.completed.v1 about b7cc4296-d9c5-4b8c-8796-615cfa40b295 (delivery 1)
+```
+
+## API
+
+| Method and path | What it does | Needs |
+|---|---|---|
+| `POST /v1/auth/register` | create an account | |
+| `POST /v1/auth/login` | get an access token and a refresh token | |
+| `POST /v1/auth/refresh` | swap a refresh token for new tokens | |
+| `POST /v1/auth/logout` | end the session | |
+| `GET /v1/auth/me` | the current user | token |
+| `POST /v1/wallets` | open a wallet, in USD or KHR | token |
+| `GET /v1/wallets/{id}` | one wallet | token |
+| `GET /v1/wallets/{id}/balance` | its balance | token |
+| `GET /v1/wallets/{id}/entries` | its history, in pages (`limit`, `cursor`) | token |
+| `POST /v1/wallets/{id}/deposits` | add money | token, `Idempotency-Key` |
+| `POST /v1/transfers` | move money to another wallet | token, `Idempotency-Key` |
+
+## Project layout
+
+```
+cmd/                 one small main per program
+internal/
+  auth/              accounts, passwords, tokens
+  gateway/           routes, proxy, rate limits, CORS
+  wallet/            ledger, transfers, REST and gRPC servers
+    walletclient/    gRPC client with deadlines and retries
+    walletevents/    the events other services can read
+  platform/          shared pieces: errors, logging, idempotency, outbox, ...
+db/                  migrations and SQL queries
+proto/               gRPC contracts
+gen/                 code generated by buf
+```
+
+`make generate` rebuilds the sqlc and gRPC code. `go test ./...` runs the tests; the auth tests that need Postgres are skipped unless `AUTH_TEST_DATABASE_URL` is set.
+
+## Not done yet
+
+- Integration tests for the wallet, gateway and outbox. Today the automated tests cover auth, config and the HTTP helpers.
+- Deposits from a real payment provider. For now, any user can fund their own wallet.
+- TLS between services, metrics and tracing.
+- Trusted proxy addresses, so the IP limit works behind a load balancer.
