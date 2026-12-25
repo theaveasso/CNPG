@@ -8,13 +8,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
 var (
 	ErrInsufficientFunds = apperr.NewRule("insufficient_funds", "insufficient funds")
 )
 
-func (s *Store) Transfer(ctx context.Context, fromID, toID uuid.UUID, amount int64, currency string) (Transaction, error) {
+func (s *Store) Transfer(ctx context.Context, from, to Account, money Money) (Transaction, error) {
+	fromID, toID := from.ID, to.ID
+	amount, currency := money.Amount, money.Currency
 	var posted Transaction
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
 		first, second := fromID, toID
@@ -41,7 +44,10 @@ func (s *Store) Transfer(ctx context.Context, fromID, toID uuid.UUID, amount int
 				{AccountID: toID, Direction: Credit, Amount: amount, Currency: currency},
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return enqueue(ctx, q, walletevents.TransferCompleted, fromID, eventTransfer(posted, from, to, amount))
 	})
 	if err != nil {
 		return Transaction{}, fmt.Errorf("transfer: %w", err)

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
 type (
@@ -100,6 +101,28 @@ func insertTransaction(ctx context.Context, q *walletdb.Queries, nt NewTransacti
 			return Transaction{}, fmt.Errorf("create entry: %w", err)
 		}
 		posted.Entries = append(posted.Entries, entry)
+	}
+	return posted, nil
+}
+
+func (s *Store) Deposit(ctx context.Context, settlement, w Account, amount Money) (Transaction, error) {
+	var posted Transaction
+	err := s.inTx(ctx, func(q *walletdb.Queries) error {
+		var err error
+		posted, err = insertTransaction(ctx, q, NewTransaction{
+			Description: "deposit",
+			Postings: []Posting{
+				{AccountID: settlement.ID, Direction: Debit, Amount: amount.Amount, Currency: w.Currency},
+				{AccountID: w.ID, Direction: Credit, Amount: amount.Amount, Currency: w.Currency},
+			},
+		})
+		if err != nil {
+			return err
+		}
+		return enqueue(ctx, q, walletevents.DepositCompleted, w.ID, eventDeposit(posted, w, amount))
+	})
+	if err != nil {
+		return Transaction{}, fmt.Errorf("deposit: %w", err)
 	}
 	return posted, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
 var (
@@ -41,7 +42,18 @@ const (
 )
 
 func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
-	acc, err := s.q.CreateAccount(ctx, a)
+	var acc Account
+	err := s.inTx(ctx, func(q *walletdb.Queries) error {
+		var err error
+		acc, err = q.CreateAccount(ctx, a)
+		if err != nil {
+			return err
+		}
+		if acc.Kind != KindWallet {
+			return nil
+		}
+		return enqueue(ctx, q, walletevents.WalletCreated, acc.ID, eventWallet(acc))
+	})
 	if isUniqueViolation(err) {
 		return Account{}, ErrAccountExists
 	}
