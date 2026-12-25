@@ -29,7 +29,7 @@ generate:
 	@buf lint
 	@buf generate
 
-.PHONY: run-gateway run-wallet run-auth keys
+.PHONY: run-gateway run-wallet run-auth keys run-eventlog
 
 -include .env
 export
@@ -39,6 +39,9 @@ run-gateway:
 
 run-wallet:
 	go run ./cmd/wallet
+
+run-eventlog:
+	go run ./cmd/eventlog
 
 run-auth:
 	go run ./cmd/auth
