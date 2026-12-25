@@ -36,11 +36,11 @@ func ToStatus(err error) *status.Status {
 	case errors.Is(err, apperr.ErrUnauthenticated):
 		return status.New(codes.Unauthenticated, err.Error())
 	case errors.Is(err, idempotency.ErrKeyReused):
-		return status.New(codes.FailedPrecondition, err.Error())
+		return withDetails(codes.FailedPrecondition, err.Error(), errInfo("idempotency_key_reused", Domain))
 	case errors.Is(err, idempotency.ErrInProgress):
 		return status.New(codes.Aborted, err.Error())
 	case errors.Is(err, idempotency.ErrKeyRequired):
-		return status.New(codes.InvalidArgument, err.Error())
+		return withDetails(codes.InvalidArgument, err.Error(), errInfo("idempotency_key_required", Domain))
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return status.FromContextError(err)
 	default:
