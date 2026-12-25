@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/gateway"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
@@ -77,26 +77,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	go func() {
-		logger.Info("gateway listening", "addr", srv.Addr, "auth", cfg.AuthURL.String(), "wallet", cfg.WalletAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-	}()
-
-	<-ctx.Done()
-	logger.Info("shutting down gracefully")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
-	logger.Info("server stopped")
+	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
 
 	wallet.Close()
 	rdb.Close()
+
+	if err != nil {
+		logger.Error("server failed", "err", err)
+		os.Exit(1)
+	}
 	logger.Info("wallet and redis clients closed")
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -87,24 +86,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go func() {
-		logger.Info("auth service listening", "addr", srv.Addr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server failed", "err", err)
-			os.Exit(1)
-		}
-	}()
-	<-ctx.Done()
-	logger.Info("auth service shutdown gracefully")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
-	logger.Info("server stopped")
+	logger.Info("auth service listening", "addr", srv.Addr)
+	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
 
 	pool.Close()
+	if err != nil {
+		logger.Error("server failed", "err", err)
+		os.Exit(1)
+	}
 	logger.Info("postgres pool closed")
 }
