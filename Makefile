@@ -34,7 +34,7 @@ generate:
 -include .env
 export
 
-run-wallet:
+run-gateway:
 	go run ./cmd/gateway
 
 run-wallet:
