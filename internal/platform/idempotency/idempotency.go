@@ -11,7 +11,7 @@ import (
 
 const (
 	KeyHeader      = "Idempotency-Key"
-	ReplayedHeader = "Idempotency-Replayed"
+	ReplayedHeader = "Idempotent-Replayed"
 
 	maxKeyLength = 255
 )

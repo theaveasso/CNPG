@@ -12,6 +12,8 @@ import (
 )
 
 var (
+	errRateLimited     = httpx.NewError(http.StatusTooManyRequests, "rate_limited", "too many requests, try again after Retry-After seconds")
+	errBodyTooLarge    = httpx.NewError(http.StatusRequestEntityTooLarge, "body_too_large", "body must be at most 65536 bytes")
 	errUpstreamTimeout = httpx.NewError(http.StatusGatewayTimeout, "upstream_timeout", "the service took too long to answer")
 	errUpstreamDown    = httpx.NewError(http.StatusBadGateway, "upstream_unavailable", "the service is unavailable")
 )

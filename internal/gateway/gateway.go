@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
@@ -15,25 +16,33 @@ import (
 const authTimeout = 5 * time.Second
 
 type Config struct {
-	AuthURL  *url.URL
-	Wallet   *walletclient.Client
-	Verifier *authn.Verifier
-	Logger   *slog.Logger
+	AuthURL   *url.URL             // the auth service, over HTTP
+	Wallet    *walletclient.Client // the wallet service, over gRPC
+	Verifier  *authn.Verifier
+	Redis     *redis.Client // the rate limiters' buckets
+	IPLimit   int           // requests per minute from one IP address, to public routes
+	UserLimit int           // requests per minute from one user
+	Origins   []string      // browser apps that may call us
+	Logger    *slog.Logger
 }
 
 func New(cfg Config) http.Handler {
+
+	byIP := NewLimiter(cfg.Redis, cfg.IPLimit, time.Minute).Middleware(clientIP)
+	byUser := NewLimiter(cfg.Redis, cfg.UserLimit, time.Minute).Middleware(userID)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthCheck)
 
 	auth := timeout(authTimeout)(newProxy(cfg.AuthURL))
-	mux.Handle("POST /v1/auth/register", auth)
-	mux.Handle("POST /v1/auth/login", auth)
-	mux.Handle("POST /v1/auth/refresh", auth)
-	mux.Handle("POST /v1/auth/logout", auth)
-	mux.Handle("GET /v1/auth/me", cfg.Verifier.Require(auth))
+	mux.Handle("POST /v1/auth/register", byIP(auth))
+	mux.Handle("POST /v1/auth/login", byIP(auth))
+	mux.Handle("POST /v1/auth/refresh", byIP(auth))
+	mux.Handle("POST /v1/auth/logout", byIP(auth))
+	mux.Handle("GET /v1/auth/me", cfg.Verifier.Require(byUser(auth)))
 
 	private := func(fn httpx.HandlerFunc) http.Handler {
-		return cfg.Verifier.Require(rpc(fn))
+		return cfg.Verifier.Require(byUser(rpc(fn)))
 	}
 	wallet := &walletHandler{client: cfg.Wallet}
 	mux.Handle("POST /v1/wallets", private(wallet.createWallet))
@@ -49,6 +58,8 @@ func New(cfg Config) http.Handler {
 		httpx.RequestID,
 		httpx.AccessLog(cfg.Logger),
 		httpx.Recover(cfg.Logger),
+		cors(cfg.Origins),
+		limitBody(64<<10),
 	)
 }
 
@@ -62,6 +73,15 @@ func timeout(d time.Duration) httpx.Middleware {
 			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func limitBody(n int64) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, n)
+			next.ServeHTTP(w, r)
 		})
 	}
 }

@@ -36,11 +36,14 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 }
 
 func proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	var sizeErr *http.MaxBytesError
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		httpx.Error(w, r, errUpstreamTimeout)
 	case errors.Is(err, context.Canceled):
 		// The client hung up: no one to answer.
+	case errors.As(err, &sizeErr):
+		httpx.Error(w, r, errBodyTooLarge)
 	default:
 		httpx.Error(w, r, fmt.Errorf("%w: %v", errUpstreamDown, err))
 	}
