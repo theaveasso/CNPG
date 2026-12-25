@@ -48,26 +48,9 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 	if s.tx != nil {
 		return fn(s.q)
 	}
-	return postgres.Retry(ctx, func() error {
-		return s.tryTx(ctx, fn)
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		return fn(s.q.WithTx(tx))
 	})
-}
-
-func (s *Store) tryTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
-	if err := fn(s.q.WithTx(tx)); err != nil {
-		return fmt.Errorf("tx %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
 }
 
 func (s *Store) PostTransaction(ctx context.Context, nt NewTransaction) (Transaction, error) {
