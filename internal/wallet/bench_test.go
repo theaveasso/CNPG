@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
@@ -313,7 +314,7 @@ func newBenchWallet(b *testing.B, svc *Service) string {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if _, err := svc.Deposit(b.Context(), acc.ID.String(), usd(MaxAmount)); err != nil {
+	if _, err := svc.Deposit(b.Context(), acc.ID.String(), usd(money.MaxAmount("USD"))); err != nil {
 		b.Fatal(err)
 	}
 	return acc.ID.String()

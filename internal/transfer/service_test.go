@@ -16,6 +16,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/transfer/risk"
@@ -359,7 +360,8 @@ func TestCreateInvalid(t *testing.T) {
 		{"same wallet", Request{from, from, 100, "USD"}, "to"},
 		{"zero", Request{from, to, 0, "USD"}, "amount"},
 		{"negative", Request{from, to, -100, "USD"}, "amount"},
-		{"over the limit", Request{from, to, MaxAmount + 1, "USD"}, "amount"},
+		{"over the limit", Request{from, to, money.MaxAmount("USD") + 1, "USD"}, "amount"},
+		{"over the riel limit", Request{from, to, money.MaxAmount("KHR") + 1, "KHR"}, "amount"},
 		{"bad currency", Request{from, to, 100, "usd"}, "currency"},
 	}
 	for _, tt := range tests {

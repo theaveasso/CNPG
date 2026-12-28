@@ -11,13 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 )
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
 const (
 	SettlementAccount = "settlement"
-	MaxAmount         = 100_000_000
 
 	DefaultPageSize = 20
 	MaxPageSize     = 100
@@ -311,8 +311,8 @@ func checkAmount(amount Money, v *apperr.ValidationError) {
 	switch {
 	case amount.Amount <= 0:
 		v.Add("amount", "must be a positive number of minor units")
-	case amount.Amount > MaxAmount:
-		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
+	case amount.Amount > money.MaxAmount(amount.Currency):
+		v.Add("amount", fmt.Sprintf("must be at most %d", money.MaxAmount(amount.Currency)))
 	}
 }
 

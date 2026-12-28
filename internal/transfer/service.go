@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/risk"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
@@ -27,9 +28,6 @@ const (
 	StatusReleasing = transferdb.TransferStatusReleasing
 	StatusCompleted = transferdb.TransferStatusCompleted
 	StatusFailed    = transferdb.TransferStatusFailed
-
-	// MaxAmount is the wallet's limit too.
-	MaxAmount = 100_000_000
 
 	leaseSeconds  = 60
 	runTimeout    = 30 * time.Second
@@ -167,8 +165,8 @@ func (r Request) check() (from, to uuid.UUID, err error) {
 	switch {
 	case r.Amount <= 0:
 		v.Add("amount", "must be a positive number of minor units")
-	case r.Amount > MaxAmount:
-		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
+	case r.Amount > money.MaxAmount(r.Currency):
+		v.Add("amount", fmt.Sprintf("must be at most %d", money.MaxAmount(r.Currency)))
 	}
 	if !currencyCode.MatchString(r.Currency) {
 		v.Add("currency", "must be a three letter ISO 4217 code, like KHR")

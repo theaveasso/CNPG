@@ -11,6 +11,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/fx"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/jobs"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
@@ -70,13 +71,14 @@ func (s *Service) CreateQuote(ctx context.Context, req QuoteRequest) (Quote, err
 			v.Add("to", "must be a wallet in another currency")
 		}
 	}
+	limit := money.MaxAmount(from.Currency)
 	switch {
 	case (req.SellAmount == 0) == (req.BuyAmount == 0):
 		v.Add("sell_amount", "set either sell_amount or buy_amount")
 	case req.SellAmount < 0:
 		v.Add("sell_amount", "must be a positive number of minor units")
-	case req.SellAmount > MaxAmount:
-		v.Add("sell_amount", fmt.Sprintf("must be at most %d", MaxAmount))
+	case req.SellAmount > limit:
+		v.Add("sell_amount", fmt.Sprintf("must be at most %d", limit))
 	case req.BuyAmount < 0:
 		v.Add("buy_amount", "must be a positive number of minor units")
 	}
@@ -103,8 +105,8 @@ func (s *Service) CreateQuote(ctx context.Context, req QuoteRequest) (Quote, err
 	switch {
 	case errors.Is(err, fx.ErrTooSmall):
 		v.Add(field, "too small to buy anything")
-	case errors.Is(err, fx.ErrTooLarge) || (err == nil && offer.Sell > MaxAmount):
-		v.Add(field, fmt.Sprintf("would sell more than %d", MaxAmount))
+	case errors.Is(err, fx.ErrTooLarge) || (err == nil && offer.Sell > limit):
+		v.Add(field, fmt.Sprintf("would sell more than %d", limit))
 	case err != nil:
 		return Quote{}, err
 	}

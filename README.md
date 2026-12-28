@@ -287,7 +287,7 @@ The wallet asks at most every 30 seconds. If the source stops answering, the las
 | `WALLET_FX_SPREAD_BPS` | `25` | the spread, in hundredths of a percent |
 | `WALLET_FX_FEE_BPS` | `50` | the fee, in hundredths of a percent |
 
-Riel have two decimal places here, as in ISO 4217, so 100 is 1.00 KHR. The ledger and the emails already worked that way, even though shops use whole riel.
+Riel have two decimal places here, as in ISO 4217, so 100 is 1.00 KHR. The ledger and the emails already worked that way, even though shops use whole riel. One operation can move at most $1,000,000 or 4,000,000,000 riel.
 
 In the ledger, a conversion is two entries in each currency, and two more for the fee. The `fx` accounts take what customers sell and pay what they buy, so they hold our position and the spread. Fees go to `fx_fees`.
 

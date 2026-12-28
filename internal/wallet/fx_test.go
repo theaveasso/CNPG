@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/fx"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/money"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
@@ -64,6 +65,7 @@ func TestCreateQuote(t *testing.T) {
 	}{
 		{"sell dollars", QuoteRequest{From: dollars, To: riel, SellAmount: 10_000}, fx.Offer{Sell: 10_000, Buy: 39_900_000, Fee: 50, Spread: 100_000, Price: 39_900_000_000_000}},
 		{"sell riel", QuoteRequest{From: riel, To: dollars, SellAmount: 40_100_000}, fx.Offer{Sell: 40_100_000, Buy: 10_000, Fee: 200_500, Spread: 25, Price: 40_100_000_000_000}},
+		{"sell ten thousand dollars of riel", QuoteRequest{From: riel, To: dollars, SellAmount: 4_010_000_000}, fx.Offer{Sell: 4_010_000_000, Buy: 1_000_000, Fee: 20_050_000, Spread: 2_500, Price: 40_100_000_000_000}},
 		{"buy riel", QuoteRequest{From: dollars, To: riel, BuyAmount: 39_900_000}, fx.Offer{Sell: 10_000, Buy: 39_900_000, Fee: 50, Spread: 100_000, Price: 39_900_000_000_000}},
 	}
 	for _, tt := range tests {
@@ -106,8 +108,9 @@ func TestCreateQuoteRefuses(t *testing.T) {
 		{"two amounts", QuoteRequest{From: dollars, To: riel, SellAmount: 100, BuyAmount: 100}, "sell_amount"},
 		{"sell less than nothing", QuoteRequest{From: dollars, To: riel, SellAmount: -100}, "sell_amount"},
 		{"buy less than nothing", QuoteRequest{From: dollars, To: riel, BuyAmount: -100}, "buy_amount"},
-		{"sell too much", QuoteRequest{From: dollars, To: riel, SellAmount: MaxAmount + 1}, "sell_amount"},
-		{"buy too much", QuoteRequest{From: riel, To: dollars, BuyAmount: MaxAmount}, "buy_amount"},
+		{"sell too much", QuoteRequest{From: dollars, To: riel, SellAmount: money.MaxAmount("USD") + 1}, "sell_amount"},
+		{"sell too much riel", QuoteRequest{From: riel, To: dollars, SellAmount: money.MaxAmount("KHR") + 1}, "sell_amount"},
+		{"buy too much", QuoteRequest{From: riel, To: dollars, BuyAmount: money.MaxAmount("USD")}, "buy_amount"},
 		{"buy more than an integer can hold", QuoteRequest{From: riel, To: dollars, BuyAmount: 1 << 62}, "buy_amount"},
 		{"less than a cent", QuoteRequest{From: riel, To: dollars, SellAmount: 100}, "sell_amount"},
 	}
@@ -290,7 +293,7 @@ func TestConvertBothWaysAtOnce(t *testing.T) {
 	t.Parallel()
 	pool := newTestPool(t)
 	alice, dollars, riel := newTraveller(t, pool, fxTest, 1_000_000)
-	if _, err := alice.Deposit(t.Context(), riel, Money{Amount: MaxAmount, Currency: "KHR"}); err != nil {
+	if _, err := alice.Deposit(t.Context(), riel, Money{Amount: 100_000_000, Currency: "KHR"}); err != nil {
 		t.Fatalf("deposit: %v", err)
 	}
 	quotes := make([]string, 40)
@@ -314,7 +317,7 @@ func TestConvertBothWaysAtOnce(t *testing.T) {
 		}
 	}
 	wantBalance(t, alice, dollars, 1_000_000-20*101+20*100)
-	wantBalance(t, alice, riel, MaxAmount+20*399_000-20*403_005)
+	wantBalance(t, alice, riel, 100_000_000+20*399_000-20*403_005)
 }
 
 func TestRoundTripsNeverMakeMoney(t *testing.T) {
