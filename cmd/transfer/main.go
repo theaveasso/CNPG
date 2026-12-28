@@ -11,10 +11,13 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/theaveasso/cnpg/db"
 	transferv1 "github.com/theaveasso/cnpg/gen/transfer/v1"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
+	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
@@ -25,7 +28,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc/health"
+	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 )
@@ -38,10 +41,14 @@ const (
 var version = "dev"
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "transfer:", err)
-		os.Exit(1)
-	}
+	cli.Main(cli.Service{
+		Name:        "transfer",
+		Version:     version,
+		ProbeAddr:   probeAddr,
+		DatabaseURL: databaseURL,
+		Migrations:  db.Migrations("transfer"),
+		Run:         run,
+	})
 }
 
 func run() error {
@@ -59,6 +66,9 @@ func run() error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "transfer", Version: version, Env: cfg.Env})
 	if err != nil {
 		return err
@@ -71,9 +81,14 @@ func run() error {
 		}
 	}()
 
-	pool, err := postgres.NewPool(context.Background(), cfg.DBUrl, int32(cfg.DBMaxConns))
+	pool, err := postgres.Open(ctx, postgres.Options{
+		URL:        cfg.DBUrl,
+		MaxConns:   cfg.DBMaxConns,
+		Migrations: db.Migrations("transfer"),
+		Migrate:    cfg.MigrateOnStart,
+	})
 	if err != nil {
-		return fmt.Errorf("connect to postgres: %w", err)
+		return err
 	}
 	defer pool.Close()
 	outbox.RegisterMetrics(pool)
@@ -123,19 +138,21 @@ func run() error {
 		authn.NewVerifier(pubKey).UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
 	)
 	transferv1.RegisterTransferServiceServer(srv, transfer.NewGRPCServer(svc))
-	healthSrv := health.NewServer()
+	healthSrv := grpchealth.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)
 	if cfg.Env == "dev" {
 		reflection.Register(srv)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	g, gctx := errgroup.WithContext(ctx)
-	context.AfterFunc(gctx, healthSrv.Shutdown)
+	// Without NATS, transfers still run: their events wait in the outbox.
+	probes := health.New(logger,
+		health.Require("postgres", pool.Ping),
+		health.Optional("nats", natsx.Connected(nc)),
+	)
+	context.AfterFunc(ctx, healthSrv.Shutdown)
+	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
-		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, probes.Register), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "metrics", cfg.MetricsAddr)

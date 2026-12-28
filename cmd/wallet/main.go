@@ -13,10 +13,13 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/theaveasso/cnpg/db"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
+	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
@@ -28,7 +31,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/wallet"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc/health"
+	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 )
@@ -36,10 +39,14 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "wallet:", err)
-		os.Exit(1)
-	}
+	cli.Main(cli.Service{
+		Name:        "wallet",
+		Version:     version,
+		ProbeAddr:   probeAddr,
+		DatabaseURL: databaseURL,
+		Migrations:  db.Migrations("wallet"),
+		Run:         run,
+	})
 }
 
 func run() error {
@@ -57,6 +64,9 @@ func run() error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "wallet", Version: version, Env: cfg.Env})
 	if err != nil {
 		return err
@@ -69,9 +79,14 @@ func run() error {
 		}
 	}()
 
-	pgpool, err := postgres.NewPool(context.Background(), cfg.DBUrl, int32(cfg.DBMaxConns))
+	pgpool, err := postgres.Open(ctx, postgres.Options{
+		URL:        cfg.DBUrl,
+		MaxConns:   cfg.DBMaxConns,
+		Migrations: db.Migrations("wallet"),
+		Migrate:    cfg.MigrateOnStart,
+	})
 	if err != nil {
-		return fmt.Errorf("connect to postgres %w", err)
+		return err
 	}
 	defer pgpool.Close()
 	outbox.RegisterMetrics(pgpool)
@@ -119,22 +134,18 @@ func run() error {
 	walletSvc := wallet.NewService(walletStore)
 	keys := idempotency.NewStore(pgpool, rdb)
 
+	// Without Redis or NATS, money still moves: replies come from Postgres, and events wait in the outbox.
+	probes := health.New(logger,
+		health.Require("postgres", pgpool.Ping),
+		health.Optional("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }),
+		health.Optional("nats", natsx.Connected(nc)),
+	)
+
 	api := http.NewServeMux()
 	wallet.NewHandler(walletSvc, keys).Register(api)
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pgpool.Ping(ctx); err != nil {
-			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
-			return
-		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
-	})
+	probes.Register(mux)
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -165,19 +176,16 @@ func run() error {
 		verifier.UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
 	)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(walletSvc, keys))
-	healthSrv := health.NewServer()
+	healthSrv := grpchealth.NewServer()
 	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
 	if cfg.Env == "dev" {
 		reflection.Register(grpcSrv)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	go keys.Cleanup(ctx, time.Hour)
 
-	g, gctx := errgroup.WithContext(ctx)
-	context.AfterFunc(gctx, healthSrv.Shutdown)
+	context.AfterFunc(ctx, healthSrv.Shutdown)
+	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
 		logger.Info("wallet http listening", "addr", cfg.HTTPAddr)
 		return httpx.Serve(gctx, httpSrv, cfg.ShutdownTimeout)

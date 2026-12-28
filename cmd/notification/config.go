@@ -12,10 +12,12 @@ type Config struct {
 	Env             string
 	HTTPAddr        string
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
 	DBMaxConns      int
+	MigrateOnStart  bool
 	NatsUrl         string
 	SMTPAddr        string
 	AuthURL         string
@@ -24,15 +26,18 @@ type Config struct {
 func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
-		HTTPAddr:        env.String("NOTIFICATION_HTTP_ADDR", ":8084"),
+		HTTPAddr:        probeAddr(env),
 		ShutdownTimeout: env.Duration("NOTIFICATION_SHUTDOWN_TIMEOUT", 15*time.Second),
+		DrainDelay:      env.Duration("NOTIFICATION_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
-		DBUrl:           env.Required("NOTIFICATION_DATABASE_URL"),
+		DBUrl:           databaseURL(env),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		NatsUrl:         env.Required("NOTIFICATION_NATS_URL"),
 		SMTPAddr:        env.Required("NOTIFICATION_SMTP_ADDR"),
 		AuthURL:         env.Required("NOTIFICATION_AUTH_URL"),
 	}
+
+	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
 
 	format := "text"
 	if c.Env == "prod" {
@@ -44,4 +49,12 @@ func loadConfig(env *config.Env) (Config, error) {
 		env.Invalid("NOTIFICATION_DB_MAX_CONNS", "must be between 1 and 100")
 	}
 	return c, env.Err()
+}
+
+func databaseURL(env *config.Env) string {
+	return env.Required("NOTIFICATION_DATABASE_URL")
+}
+
+func probeAddr(env *config.Env) string {
+	return env.String("NOTIFICATION_HTTP_ADDR", ":8084")
 }

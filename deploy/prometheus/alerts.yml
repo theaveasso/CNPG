@@ -2,7 +2,8 @@ groups:
   - name: cnpg
     rules:
       - alert: ServiceDown
-        expr: up == 0
+        # A service can run on this computer, in Compose, or both: one copy is enough.
+        expr: sum by (service) (up) == 0
         for: 1m
         annotations:
           summary: "{{ $labels.service }} is down"

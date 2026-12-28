@@ -12,7 +12,8 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
 | The mail server is down | emails are tried 5 times, then kept so you can send them again |
 | Redis is down | requests still work, more slowly and without rate limits |
-| A service gets `SIGTERM` | it finishes the requests in progress, then closes its connections |
+| A service gets `SIGTERM` | it says it isn't ready, finishes the requests in progress, then closes its connections |
+| Several copies of a service start on a new database | one applies the migrations and the others wait for it |
 
 The reasoning behind each part: [What a Go server needs before you trust it with money](https://theaveasso.github.io/theaveasso/blog/production-ready-go-server/).
 
@@ -58,7 +59,8 @@ flowchart TD
 **Reliable services**
 - Transactional outbox with a relay to NATS JetStream: no lost events, and no events about money that never moved.
 - gRPC with deadlines, a retry budget, and retries only on calls that are safe to repeat.
-- Ordered graceful shutdown, separate liveness and readiness checks, and time limits on servers and calls.
+- Ordered graceful shutdown, and time limits on servers and calls.
+- Liveness on `/healthz`, and readiness on `/readyz`, which names the dependency that is down.
 
 **A safe edge**
 - Token-bucket rate limits in Redis, shared by every gateway: per IP on login, per user after it.
@@ -73,29 +75,62 @@ flowchart TD
 - One OpenTelemetry trace per request, across HTTP, gRPC, the outbox and NATS, up to the email it causes.
 - Prometheus metrics and a Grafana dashboard: traffic, errors, latency, transfers and outbox lag.
 
+- Migrations are built into each service, which can apply them as a separate step with `-migrate`.
+- Images with no shell that run as a non-root user on a read-only filesystem. CI scans them for known vulnerabilities and lists what's inside.
+
 **Built with** Go, PostgreSQL (pgx, sqlc), Redis, NATS JetStream, gRPC (buf), OpenTelemetry, Prometheus, Grafana and Docker Compose.
 
 ## Run it
 
-You need Go 1.27+, Docker, Make and [golang-migrate](https://github.com/golang-migrate/migrate).
+You need Go 1.27+, Docker and Make.
 
 ```bash
 cp .env.example .env
 docker compose up -d --wait
 make keys
-make migrate-up SERVICE=wallet
-make migrate-up SERVICE=auth
-make migrate-up SERVICE=transfer
-make migrate-up SERVICE=notification
 ```
 
-Then start every service. Ctrl+C stops them all:
+Then start every service. Each one applies its own migrations first. Ctrl+C stops them all:
 
 ```bash
 make run-all
 ```
 
 To watch the events too, run `make run-eventlog` in a second terminal. `make run-wallet` and the others start one service each.
+
+### Everything in containers
+
+```bash
+make compose-up
+```
+
+This builds the images and starts all five services beside Postgres and the rest, with the gateway on http://localhost:8090. Only the gateway has a port on your computer, so `make run-all` can run at the same time, on the same databases. `make compose-down` stops the services and leaves the rest running. A plain `docker compose up -d` never starts them.
+
+For more copies of a service: `docker compose --profile app up -d --scale wallet=3`.
+
+## Health and migrations
+
+The gateway answers on its metrics port, 9080, and never on the public one. Transfer answers on 8083, and the others on their HTTP port.
+
+| Path | Fails when | Use it to |
+|---|---|---|
+| `/healthz` | the process doesn't answer | restart it |
+| `/readyz` | a dependency it can't work without is down, or it is shutting down | stop sending it traffic |
+
+```json
+{"status":"ready","checks":{"nats":"up","postgres":"up","redis":"down"}}
+```
+
+This wallet still works without Redis, so it stays ready. The reason something is down is in the logs only. A probe can take 2 seconds to answer, so give it a timeout of 3 or more.
+
+Each service also has two flags: `-healthcheck` exits 0 if the running service is ready, and `-migrate` applies the migrations and exits. The gateway has no database, so it has no `-migrate`. The others need only their database URL for it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MIGRATE_ON_START` | `true` in dev, `false` in prod | apply migrations at startup. When it's off, a service refuses to start on a database that is behind |
+| `AUTH_DRAIN_DELAY`, `WALLET_DRAIN_DELAY`, `TRANSFER_DRAIN_DELAY`, `NOTIFICATION_DRAIN_DELAY`, `GATEWAY_DRAIN_DELAY` | `0s` | how long `/readyz` fails before the servers stop, so load balancers can notice |
+| `APP_GATEWAY_PORT` | `8090` | the gateway's port with `make compose-up` |
+| `CNPG_UID` | `65532` | the user the containers run as. On Linux, `make compose-up` sets it to you, so they can read your keys |
 
 ## Try it
 
@@ -145,7 +180,7 @@ The emails are in your browser at http://localhost:8025. Mailpit catches them al
 | http://localhost:9090 | Prometheus: the raw metrics |
 | http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, unsent emails |
 
-`sh scripts/traffic.sh` sends steady requests, so the charts have something to show. The Go services must be running with `make run-all`, or Jaeger stays empty. Every log line in a request has a `trace_id` you can paste into Jaeger.
+`sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
 ## API
 
@@ -175,15 +210,17 @@ internal/
   wallet/            ledger, holds, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
-  platform/          shared pieces: errors, logging, idempotency, outbox, test containers, ...
-db/                  migrations and SQL queries
+  platform/          shared pieces: errors, logging, health checks, migrations, idempotency, outbox, test containers, ...
+db/                  migrations, built into the services, and SQL queries
 proto/               gRPC contracts
 gen/                 code generated by buf
 deploy/              Postgres, Prometheus and Grafana settings
 loadtest/            k6 load test
+Dockerfile           one for all five services
+.github/workflows/   CI
 ```
 
-`make generate` rebuilds the sqlc and gRPC code. Tests:
+`make generate` rebuilds the sqlc and gRPC code. `make migrate-new SERVICE=wallet name=add_something` starts a migration; it and `make migrate-down` need [golang-migrate](https://github.com/golang-migrate/migrate). Tests:
 
 | Command | What it runs |
 |---|---|
@@ -191,6 +228,9 @@ loadtest/            k6 load test
 | `make test-integration` | every test, on throwaway Postgres, NATS and Redis containers |
 | `make test-race` | the same, under the race detector |
 | `make cover` | the same, with test coverage |
+| `make lint` | gofmt, vet, staticcheck and buf lint |
+| `make test-alerts` | the Prometheus config and alert rules |
+| `make images scan` | builds the images, writes an SBOM for each to `dist/`, and fails on a serious vulnerability that has a fix. The first run downloads a database of about 5 GB, kept in the `cnpg-grype-db` volume |
 | `make fuzz` | random page cursors, for 20 seconds |
 | `make loadtest` | 90 seconds of transfers through the running services; start them with `GATEWAY_IP_LIMIT=1000` |
 

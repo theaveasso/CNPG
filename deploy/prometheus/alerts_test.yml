@@ -17,6 +17,14 @@ tests:
       - {eval_time: 10m, alertname: OutboxStuck}
       - {eval_time: 10m, alertname: NewDeadLetters}
 
+  - name: a service with one copy up is not down
+    interval: 15s
+    input_series:
+      - {series: 'up{service="wallet",job="cnpg"}', values: '0x60'}
+      - {series: 'up{service="wallet",job="cnpg-compose"}', values: '1x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ServiceDown}
+
   - name: broken services raise every alert
     interval: 15s
     input_series:

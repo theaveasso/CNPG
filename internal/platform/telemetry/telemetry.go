@@ -58,8 +58,10 @@ func Setup(ctx context.Context, o Options) (shutdown func(context.Context) error
 	return provider.Shutdown, nil
 }
 
-func MetricsServer(addr string) *http.Server {
+// MetricsServer serves /metrics, and whatever register adds, away from the public port.
+func MetricsServer(addr string, register func(*http.ServeMux)) *http.Server {
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", promhttp.Handler())
+	register(mux)
 	return &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 }

@@ -73,6 +73,10 @@ func (e *Env) Int(key string, def int) int {
 	return Parse(e, key, def, strconv.Atoi)
 }
 
+func (e *Env) Bool(key string, def bool) bool {
+	return Parse(e, key, def, strconv.ParseBool)
+}
+
 func (e *Env) get(key string) (string, bool) {
 	v, _ := e.lookup(key)
 	v = strings.TrimSpace(v)

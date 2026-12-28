@@ -1,4 +1,4 @@
-package postgres
+package postgres_test
 
 import (
 	"context"
@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 func TestInTx(t *testing.T) {
@@ -15,7 +17,7 @@ func TestInTx(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	pool, err := NewPool(t.Context(), postgresURL, 4)
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 4)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -37,12 +39,12 @@ func TestInTx(t *testing.T) {
 		want  error
 		rows  int
 	}{
-		{"InTx commits", InTx, nil, 0, 1, nil, 1},
-		{"InTx never retries", InTx, deadlock, 1, 1, deadlock, 0},
-		{"InTxRetry commits", InTxRetry, nil, 0, 1, nil, 1},
-		{"InTxRetry retries a deadlock", InTxRetry, deadlock, 2, 3, nil, 1},
-		{"InTxRetry gives up", InTxRetry, deadlock, MaxRetryAttempts, MaxRetryAttempts, deadlock, 0},
-		{"InTxRetry returns other errors at once", InTxRetry, broken, 1, 1, broken, 0},
+		{"InTx commits", postgres.InTx, nil, 0, 1, nil, 1},
+		{"InTx never retries", postgres.InTx, deadlock, 1, 1, deadlock, 0},
+		{"InTxRetry commits", postgres.InTxRetry, nil, 0, 1, nil, 1},
+		{"InTxRetry retries a deadlock", postgres.InTxRetry, deadlock, 2, 3, nil, 1},
+		{"InTxRetry gives up", postgres.InTxRetry, deadlock, postgres.MaxRetryAttempts, postgres.MaxRetryAttempts, deadlock, 0},
+		{"InTxRetry returns other errors at once", postgres.InTxRetry, broken, 1, 1, broken, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

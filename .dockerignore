@@ -1,0 +1,10 @@
+# Only what a build needs. Anything new, like another secret, stays out until it is added here.
+*
+!go.mod
+!go.sum
+!cmd/
+!db/
+!gen/
+!internal/
+**/*_test.go
+**/testdata/

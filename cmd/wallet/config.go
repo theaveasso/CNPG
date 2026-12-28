@@ -13,10 +13,12 @@ type Config struct {
 	HTTPAddr        string
 	GRPCAddr        string
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
 	DBMaxConns      int
+	MigrateOnStart  bool
 	RedisUrl        string
 	NatsUrl         string
 	PublicKeyFile   string
@@ -26,10 +28,11 @@ type Config struct {
 func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
-		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		HTTPAddr:        probeAddr(env),
 		GRPCAddr:        env.String("WALLET_GRPC_ADDR", ":9081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
-		DBUrl:           env.Required("WALLET_DATABASE_URL"),
+		DrainDelay:      env.Duration("WALLET_DRAIN_DELAY", 0),
+		DBUrl:           databaseURL(env),
 		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 		RedisUrl:        env.Required("WALLET_REDIS_URL"),
 		NatsUrl:         env.Required("WALLET_NATS_URL"),
@@ -37,6 +40,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
 		TransferKeyFile: env.Required("WALLET_TRANSFER_PUBLIC_KEY_FILE"),
 	}
+
+	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
 
 	format := "text"
 	if c.Env == "prod" {
@@ -48,4 +53,12 @@ func loadConfig(env *config.Env) (Config, error) {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
 	}
 	return c, env.Err()
+}
+
+func databaseURL(env *config.Env) string {
+	return env.Required("WALLET_DATABASE_URL")
+}
+
+func probeAddr(env *config.Env) string {
+	return env.String("WALLET_HTTP_ADDR", ":8081")
 }

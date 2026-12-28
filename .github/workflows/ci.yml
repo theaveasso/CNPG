@@ -1,0 +1,95 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+# A new push to a pull request cancels its older run. Every commit on master gets a full run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job can read the code, and nothing else.
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# Actions are pinned to a commit, because a tag can be moved.
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: {go-version-file: go.mod}
+      # The versions named at the top of the generated files.
+      - name: Install buf, sqlc and the protoc plugins
+        run: |
+          go install github.com/bufbuild/buf/cmd/buf@v1.72.0
+          go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - run: make lint
+      - name: No breaking changes to the gRPC contracts
+        if: github.event_name == 'pull_request'
+        run: buf breaking --against ".git#ref=origin/$BASE"
+        env:
+          BASE: ${{ github.base_ref }}
+      - run: go mod tidy -diff
+      - name: Generated code is up to date
+        run: |
+          make generate
+          git add --all --intent-to-add
+          git diff --exit-code
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: {go-version-file: go.mod}
+      - run: make fuzz-seeds
+      - run: make test-race
+
+  alerts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: cp .env.example .env
+      - run: make test-alerts
+
+  # The images are built, scanned and run, but not pushed anywhere.
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with: {go-version-file: go.mod}
+      - run: cp .env.example .env
+      - run: make images
+      - run: make -k scan # -k: scan every image, even after a failure
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sbom
+          path: dist/*.spdx.json
+          if-no-files-found: warn
+      - name: Start the whole system
+        run: make compose-up
+        env:
+          GATEWAY_IP_LIMIT: "1000"
+      - run: make loadtest BASE_URL=http://localhost:8090 DOCKER_FLAGS=--network=host
+      - if: failure()
+        run: docker compose --profile app logs --tail 200

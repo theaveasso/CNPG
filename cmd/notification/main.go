@@ -13,8 +13,11 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/notification"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
@@ -29,11 +32,14 @@ var version = "dev"
 
 func main() {
 	replay := flag.Bool("replay-dead-letters", false, "send the dead letters again, and exit")
-	flag.Parse()
-	if err := run(*replay); err != nil {
-		fmt.Fprintln(os.Stderr, "notification:", err)
-		os.Exit(1)
-	}
+	cli.Main(cli.Service{
+		Name:        "notification",
+		Version:     version,
+		ProbeAddr:   probeAddr,
+		DatabaseURL: databaseURL,
+		Migrations:  db.Migrations("notification"),
+		Run:         func() error { return run(*replay) },
+	})
 }
 
 func run(replay bool) error {
@@ -51,6 +57,9 @@ func run(replay bool) error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "notification", Version: version, Env: cfg.Env})
 	if err != nil {
 		return err
@@ -63,12 +72,14 @@ func run(replay bool) error {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	pool, err := postgres.NewPool(ctx, cfg.DBUrl, int32(cfg.DBMaxConns))
+	pool, err := postgres.Open(ctx, postgres.Options{
+		URL:        cfg.DBUrl,
+		MaxConns:   cfg.DBMaxConns,
+		Migrations: db.Migrations("notification"),
+		Migrate:    cfg.MigrateOnStart,
+	})
 	if err != nil {
-		return fmt.Errorf("connect to postgres: %w", err)
+		return err
 	}
 	defer pool.Close()
 
@@ -119,20 +130,13 @@ func run(replay bool) error {
 		}()
 	}
 
+	// Its work arrives through NATS, so without NATS it isn't ready.
+	probes := health.New(logger,
+		health.Require("postgres", pool.Ping),
+		health.Require("nats", natsx.Connected(nc)),
+	)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
-			return
-		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
-	})
-
+	probes.Register(mux)
 	mux.Handle("GET /metrics", promhttp.Handler())
 
 	srv := &http.Server{
@@ -142,5 +146,5 @@ func run(replay bool) error {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 	logger.Info("notification listening", "addr", cfg.HTTPAddr)
-	return httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
+	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), srv, cfg.ShutdownTimeout)
 }

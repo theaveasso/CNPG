@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/auth"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
@@ -23,10 +26,20 @@ import (
 var version = "dev"
 
 func main() {
+	cli.Main(cli.Service{
+		Name:        "auth",
+		Version:     version,
+		ProbeAddr:   probeAddr,
+		DatabaseURL: databaseURL,
+		Migrations:  db.Migrations("auth"),
+		Run:         run,
+	})
+}
+
+func run() error {
 	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "auth:", err)
-		os.Exit(2)
+		return fmt.Errorf("load config: %w", err)
 	}
 	logger := logging.New(os.Stdout, logging.Options{
 		Service: "auth",
@@ -37,46 +50,48 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "auth", Version: version, Env: cfg.Env})
 	if err != nil {
-		logger.Error("telemetry", "err", err)
-		os.Exit(1)
+		return err
 	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			logger.Error("flush traces", "err", err)
+		}
+	}()
 
-	pool, err := postgres.NewPool(context.Background(), cfg.DBURL, int32(cfg.DBMaxConns))
+	pool, err := postgres.Open(ctx, postgres.Options{
+		URL:        cfg.DBURL,
+		MaxConns:   cfg.DBMaxConns,
+		Migrations: db.Migrations("auth"),
+		Migrate:    cfg.MigrateOnStart,
+	})
 	if err != nil {
-		logger.Error("connect to postgres", "err", err)
-		os.Exit(1)
+		return err
 	}
+	defer pool.Close()
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
 	key, err := authn.LoadPrivateKey(cfg.PrivateKeyFile)
 	if err != nil {
-		logger.Error("load signing key", "err", err)
-		os.Exit(1)
+		return fmt.Errorf("load signing key: %w", err)
 	}
 	signer := authn.NewSigner(key, cfg.AccessTTL)
 	logger.Info("signing key loaded", "key_id", authn.KeyID(signer.PublicKey()))
 
 	svc, err := auth.NewService(auth.NewStore(pool), signer, cfg.RefreshTTL)
 	if err != nil {
-		logger.Error("create auth service", "err", err)
-		os.Exit(1)
+		return fmt.Errorf("create auth service: %w", err)
 	}
 
+	probes := health.New(logger, health.Require("postgres", pool.Ping))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
-			return
-		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
-	})
+	probes.Register(mux)
 	mux.Handle("GET /metrics", promhttp.Handler())
 	auth.NewHandler(svc, authn.NewVerifier(signer.PublicKey())).Register(mux)
 	mux.HandleFunc("/", httpx.NotFound)
@@ -93,22 +108,6 @@ func main() {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	logger.Info("auth service listening", "addr", srv.Addr)
-	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
-
-	pool.Close()
-
-	flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-	if err := stopTracing(flushCtx); err != nil {
-		logger.Error("flush traces", "err", err)
-	}
-	if err != nil {
-		logger.Error("server failed", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("postgres pool closed")
+	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), srv, cfg.ShutdownTimeout)
 }

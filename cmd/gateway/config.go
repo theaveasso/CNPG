@@ -16,6 +16,7 @@ type Config struct {
 	HTTPAddr        string
 	MetricsAddr     string
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	WalletAddr      string
@@ -32,8 +33,9 @@ func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		HTTPAddr:        env.String("GATEWAY_HTTP_ADDR", ":8080"),
-		MetricsAddr:     env.String("GATEWAY_METRICS_ADDR", ":9080"),
+		MetricsAddr:     probeAddr(env),
 		ShutdownTimeout: env.Duration("GATEWAY_SHUTDOWN_TIMEOUT", 10*time.Second),
+		DrainDelay:      env.Duration("GATEWAY_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		WalletAddr:      env.String("GATEWAY_WALLET_ADDR", "dns:///localhost:9081"),
 		TransferAddr:    env.String("GATEWAY_TRANSFER_ADDR", "dns:///localhost:9083"),
@@ -55,4 +57,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		env.Invalid("GATEWAY_IP_LIMIT, GATEWAY_USER_LIMIT", "must be at least 1 a minute")
 	}
 	return c, env.Err()
+}
+
+func probeAddr(env *config.Env) string {
+	return env.String("GATEWAY_METRICS_ADDR", ":9080")
 }

@@ -35,7 +35,6 @@ func New(cfg Config) http.Handler {
 	byUser := NewLimiter(cfg.Redis, cfg.UserLimit, time.Minute).Middleware(userID)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", healthCheck)
 
 	auth := timeout(authTimeout)(newProxy(cfg.AuthURL))
 	mux.Handle("POST /v1/auth/register", byIP(auth))
@@ -69,10 +68,6 @@ func New(cfg Config) http.Handler {
 		cors(cfg.Origins),
 		limitBody(64<<10),
 	)
-}
-
-func healthCheck(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func timeout(d time.Duration) httpx.Middleware {

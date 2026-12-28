@@ -1,11 +1,15 @@
+# Git Bash would turn a container's /path into a Windows one.
+export MSYS_NO_PATHCONV := 1
+
 SERVICE ?= wallet
 DB_URL  ?= postgres://cnpg:supersecret@localhost:5432/$(SERVICE)?sslmode=disable
 MIGRATE := migrate -path db/$(SERVICE)/migrations -database "$(DB_URL)"
 
 .PHONY: migrate-up migrate-down migrate-version migrate-new migrate-force
 
+# The same as the service's own migrations, without starting it.
 migrate-up:
-	@$(MIGRATE) up
+	go run ./cmd/$(SERVICE) -migrate
 
 migrate-down:
 	@$(MIGRATE) down 1
@@ -22,7 +26,13 @@ migrate-new:
 	$(if $(name),,$(error usage: make migrate-new name=add_something))
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
-.PHONY: generate
+.PHONY: generate lint
+
+lint:
+	gofmt -d cmd db internal
+	go vet ./...
+	go tool staticcheck ./...
+	buf lint
 
 generate:
 	@sqlc generate
@@ -31,7 +41,7 @@ generate:
 
 PKGS ?= ./...
 
-.PHONY: test test-integration test-race cover fuzz loadtest
+.PHONY: test test-integration test-race cover fuzz fuzz-seeds loadtest
 
 # Fast tests, without Docker.
 test:
@@ -48,6 +58,10 @@ cover:
 	go test -count=1 -p 4 -coverprofile=cover.out $(TESTFLAGS) $(PKGS)
 	go tool cover -func=cover.out
 
+# The fuzz seeds, like any test: no random input.
+fuzz-seeds:
+	go test -short -count=1 -run=Fuzz ./...
+
 fuzz:
 	go test -run=NONE -fuzz=FuzzDecodeCursor -fuzztime=20s ./internal/wallet
 
@@ -59,7 +73,41 @@ loadtest:
 .PHONY: test-alerts
 
 test-alerts:
+	@docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
 	@docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
+
+APP   := auth wallet transfer notification gateway
+SYFT  := anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
+GRYPE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
+
+.PHONY: images scan compose-up compose-down
+
+images compose-up: export VERSION = $(shell git describe --always --dirty)
+images:
+	docker compose --profile app build
+
+# A list of what is in each image, then a search for known vulnerabilities in it.
+# It fails on a high or critical one that has a fix. The volume keeps the scanner's database, about 5 GB.
+scan: $(APP:%=scan-%)
+
+scan-%: dist
+	docker save -o dist/$*.tar cnpg/$*
+	docker run --rm -v "$(CURDIR)/dist:/dist" $(SYFT) -q docker-archive:/dist/$*.tar -o syft-json=/dist/$*.syft.json -o spdx-json=/dist/$*.spdx.json
+	docker run --rm -v "$(CURDIR)/dist:/dist" -v cnpg-grype-db:/.cache/grype/db $(GRYPE) -q sbom:/dist/$*.syft.json --only-fixed --fail-on high
+
+dist:
+	mkdir dist
+
+# Everything in containers, with the gateway on port 8090.
+ifneq ($(OS),Windows_NT)
+compose-up: export CNPG_UID = $(filter-out 0,$(shell id -u))
+endif
+compose-up: keys
+	docker compose --profile app up -d --build --wait
+
+# Stops our services and leaves Postgres and the rest running.
+compose-down:
+	docker compose --profile app rm --stop --force $(APP) $(patsubst %,%-migrate,$(filter-out gateway,$(APP)))
 
 .PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
 
@@ -71,7 +119,7 @@ run-%: export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4318
 
 # Every service in one terminal. Ctrl+C stops them all.
 run-all:
-	@$(MAKE) -j5 run-auth run-wallet run-transfer run-notification run-gateway
+	@"$(MAKE)" -j5 run-auth run-wallet run-transfer run-notification run-gateway
 
 run-gateway:
 	go run ./cmd/gateway

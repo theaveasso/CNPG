@@ -1,3 +1,40 @@
+# The Go services are in the app profile, so docker compose up starts only what they need.
+# make compose-up starts everything. Only the gateway gets a port on this computer, 8090,
+# so make run-all can run at the same time, on the same databases.
+x-app: &app
+  profiles: [app]
+  pull_policy: build
+  restart: unless-stopped
+  stop_grace_period: 40s
+  # On Linux, make compose-up sets this to you, so the service can read your keys.
+  user: "${CNPG_UID:-65532}:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-migrate: &migrate
+  profiles: [app]
+  pull_policy: never
+  command: ["-migrate"]
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    postgres: {condition: service_healthy}
+
+x-app-env: &app-env
+  APP_ENV: dev
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  LOG_FORMAT: json
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+
+# The password isn't in the URLs, so it can contain any character.
+x-db-env: &db-env
+  <<: *app-env
+  PGUSER: ${POSTGRES_USER}
+  PGPASSWORD: ${POSTGRES_PASSWD:?POSTGRES_PASSWD is required}
+  MIGRATE_ON_START: "false"
+
 services:
   postgres:
     image: "postgres:18-alpine"
@@ -36,6 +73,11 @@ services:
     volumes:
       - nats-data:/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8222/healthz?js-enabled-only=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
   mailpit:
     image: "axllent/mailpit:v1.27"
     container_name: ${MAILPIT_CONTAINER_NAME:-mailpit}
@@ -75,6 +117,109 @@ services:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
 
+  auth:
+    <<: *app
+    image: cnpg/auth
+    build: {context: ., args: {SERVICE: auth, VERSION: "${VERSION:-dev}"}}
+    environment: &auth-env
+      <<: *db-env
+      AUTH_DATABASE_URL: postgres://postgres:5432/auth?sslmode=disable
+      AUTH_PRIVATE_KEY_FILE: /run/secrets/auth_private_key
+    secrets: [auth_private_key]
+    depends_on:
+      auth-migrate: {condition: service_completed_successfully}
+  auth-migrate:
+    <<: *migrate
+    image: cnpg/auth
+    environment: *auth-env
+
+  wallet:
+    <<: *app
+    image: cnpg/wallet
+    build: {context: ., args: {SERVICE: wallet, VERSION: "${VERSION:-dev}"}}
+    environment: &wallet-env
+      <<: *db-env
+      WALLET_DATABASE_URL: postgres://postgres:5432/wallet?sslmode=disable
+      WALLET_REDIS_URL: redis://redis:6379
+      WALLET_NATS_URL: nats://nats:4222
+      WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      WALLET_TRANSFER_PUBLIC_KEY_FILE: /run/secrets/transfer_public_key
+    secrets: [auth_public_key, transfer_public_key]
+    depends_on:
+      wallet-migrate: {condition: service_completed_successfully}
+      nats: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  wallet-migrate:
+    <<: *migrate
+    image: cnpg/wallet
+    environment: *wallet-env
+
+  transfer:
+    <<: *app
+    image: cnpg/transfer
+    build: {context: ., args: {SERVICE: transfer, VERSION: "${VERSION:-dev}"}}
+    environment: &transfer-env
+      <<: *db-env
+      TRANSFER_DATABASE_URL: postgres://postgres:5432/transfer?sslmode=disable
+      TRANSFER_WALLET_ADDR: dns:///wallet:9081
+      TRANSFER_NATS_URL: nats://nats:4222
+      TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      TRANSFER_PRIVATE_KEY_FILE: /run/secrets/transfer_private_key
+    secrets: [auth_public_key, transfer_private_key]
+    depends_on:
+      transfer-migrate: {condition: service_completed_successfully}
+      nats: {condition: service_healthy}
+      wallet: {condition: service_healthy}
+  transfer-migrate:
+    <<: *migrate
+    image: cnpg/transfer
+    environment: *transfer-env
+
+  notification:
+    <<: *app
+    image: cnpg/notification
+    build: {context: ., args: {SERVICE: notification, VERSION: "${VERSION:-dev}"}}
+    environment: &notification-env
+      <<: *db-env
+      NOTIFICATION_DATABASE_URL: postgres://postgres:5432/notification?sslmode=disable
+      NOTIFICATION_NATS_URL: nats://nats:4222
+      NOTIFICATION_SMTP_ADDR: mailpit:1025
+      NOTIFICATION_AUTH_URL: http://auth:8082
+    depends_on:
+      notification-migrate: {condition: service_completed_successfully}
+      nats: {condition: service_healthy}
+  notification-migrate:
+    <<: *migrate
+    image: cnpg/notification
+    environment: *notification-env
+
+  gateway:
+    <<: *app
+    image: cnpg/gateway
+    build: {context: ., args: {SERVICE: gateway, VERSION: "${VERSION:-dev}"}}
+    ports:
+      - "127.0.0.1:${APP_GATEWAY_PORT:-8090}:8080"
+    environment:
+      <<: *app-env
+      GATEWAY_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      GATEWAY_AUTH_URL: http://auth:8082
+      GATEWAY_WALLET_ADDR: dns:///wallet:9081
+      GATEWAY_TRANSFER_ADDR: dns:///transfer:9083
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_IP_LIMIT: ${GATEWAY_IP_LIMIT:-20}
+    secrets: [auth_public_key]
+    depends_on:
+      auth: {condition: service_healthy}
+      wallet: {condition: service_healthy}
+      transfer: {condition: service_healthy}
+
 volumes:
   pg-data:
   nats-data:
+
+# Mounted as files in /run/secrets, never copied into an image. make keys creates them.
+secrets:
+  auth_private_key: {file: secrets/auth_ed25519.pem}
+  auth_public_key: {file: secrets/auth_ed25519.pub.pem}
+  transfer_private_key: {file: secrets/transfer_ed25519.pem}
+  transfer_public_key: {file: secrets/transfer_ed25519.pub.pem}

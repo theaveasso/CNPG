@@ -12,7 +12,9 @@ import (
 
 	"github.com/theaveasso/cnpg/internal/gateway"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
@@ -25,10 +27,13 @@ import (
 var version = "dev"
 
 func main() {
+	cli.Main(cli.Service{Name: "gateway", Version: version, ProbeAddr: probeAddr, Run: run})
+}
+
+func run() error {
 	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gateway:", err)
-		os.Exit(2)
+		return fmt.Errorf("load config: %w", err)
 	}
 
 	logger := logging.New(os.Stdout, logging.Options{
@@ -40,35 +45,43 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "gateway", Version: version, Env: cfg.Env})
 	if err != nil {
-		logger.Error("telemetry", "err", err)
-		os.Exit(1)
+		return err
 	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			logger.Error("flush traces", "err", err)
+		}
+	}()
 
 	pub, err := authn.LoadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
-		logger.Error("read auth public key", "err", err)
-		os.Exit(1)
+		return fmt.Errorf("read auth public key: %w", err)
 	}
 
 	rdb, err := redis.NewClient(cfg.RedisURL)
 	if err != nil {
-		logger.Error("connect to redis", "error", err)
-		os.Exit(1)
+		return err
 	}
+	defer rdb.Close()
 
 	wallet, err := walletclient.New(cfg.WalletAddr, 5*time.Second)
 	if err != nil {
-		logger.Error("wallet client", "err", err)
-		os.Exit(1)
+		return err
 	}
+	defer wallet.Close()
 
 	transfer, err := transferclient.New(cfg.TransferAddr, 10*time.Second)
 	if err != nil {
-		logger.Error("transfer client", "err", err)
-		os.Exit(1)
+		return err
 	}
+	defer transfer.Close()
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
@@ -91,29 +104,12 @@ func main() {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	g, gctx := errgroup.WithContext(ctx)
+	// The services behind it aren't checked: one of them down would take every gateway with it.
+	probes := health.New(logger, health.Optional("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }))
+	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
-		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, probes.Register), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error { return httpx.Serve(gctx, srv, cfg.ShutdownTimeout) })
-	err = g.Wait()
-
-	transfer.Close()
-	wallet.Close()
-	rdb.Close()
-
-	flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
-	defer cancel()
-	if err := stopTracing(flushCtx); err != nil {
-		logger.Error("flush traces", "err", err)
-	}
-
-	if err != nil {
-		logger.Error("server failed", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("transfer, wallet and redis clients closed")
+	return g.Wait()
 }

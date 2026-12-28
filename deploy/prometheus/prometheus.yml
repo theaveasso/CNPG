@@ -5,7 +5,7 @@ global:
 rule_files: [alerts.yml]
 
 scrape_configs:
-  # Our services, on the host. The gateway's metrics have a port of their own.
+  # Our services, with make run-all. The gateway's metrics have a port of their own.
   - job_name: cnpg
     static_configs:
       - targets: ["host.docker.internal:9080"]
@@ -18,3 +18,14 @@ scrape_configs:
         labels: {service: transfer}
       - targets: ["host.docker.internal:8084"]
         labels: {service: notification}
+
+  # Our services, with make compose-up. When they aren't running, their names don't resolve.
+  - job_name: cnpg-compose
+    dns_sd_configs:
+      - {names: [gateway], type: A, port: 9080, refresh_interval: 10s}
+      - {names: [wallet], type: A, port: 8081, refresh_interval: 10s}
+      - {names: [auth], type: A, port: 8082, refresh_interval: 10s}
+      - {names: [transfer], type: A, port: 8083, refresh_interval: 10s}
+      - {names: [notification], type: A, port: 8084, refresh_interval: 10s}
+    relabel_configs:
+      - {source_labels: [__meta_dns_name], target_label: service}

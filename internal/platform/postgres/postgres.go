@@ -3,10 +3,36 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type Options struct {
+	URL        string
+	MaxConns   int
+	Migrations fs.FS
+	Migrate    bool // apply the migrations first, instead of only checking they were
+}
+
+// Open returns a pool on a database that has every migration this build needs.
+func Open(ctx context.Context, o Options) (*pgxpool.Pool, error) {
+	if o.Migrate {
+		if _, err := Migrate(ctx, o.URL, o.Migrations); err != nil {
+			return nil, err
+		}
+	}
+	pool, err := NewPool(ctx, o.URL, int32(o.MaxConns))
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckSchema(ctx, pool, o.Migrations); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
 
 func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
