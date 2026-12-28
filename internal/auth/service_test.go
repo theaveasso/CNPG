@@ -2,7 +2,6 @@ package auth
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +13,10 @@ import (
 
 func newTestService(t *testing.T, refreshTTL time.Duration) *Service {
 	t.Helper()
-	dsn := os.Getenv("AUTH_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("AUTH_TEST_DATABASE_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	pool, err := postgres.NewPool(t.Context(), dsn, 5)
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 5)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

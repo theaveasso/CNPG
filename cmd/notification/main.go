@@ -74,10 +74,10 @@ func run(replay bool) error {
 
 	notifier := notification.NewNotifier(
 		notification.NewStore(pool),
-		notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{
+		notification.NewCachedUsers(notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{
 			Timeout:   5 * time.Second,
 			Transport: otelhttp.NewTransport(http.DefaultTransport),
-		}},
+		}}, time.Minute),
 		notification.SMTP{Addr: cfg.SMTPAddr, From: "no-reply@cnpg.example"},
 		logger,
 	)

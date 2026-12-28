@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -118,11 +117,10 @@ func (w *fakeWallet) want(t *testing.T, alice, bob int64) {
 
 func newTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("TRANSFER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TRANSFER_TEST_DATABASE_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	pool, err := postgres.NewPool(t.Context(), dsn, 5)
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 5)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -293,6 +291,8 @@ func TestCreateInvalid(t *testing.T) {
 		{"to is not a uuid", Request{from, "bob", 100, "USD"}, "to"},
 		{"same wallet", Request{from, from, 100, "USD"}, "to"},
 		{"zero", Request{from, to, 0, "USD"}, "amount"},
+		{"negative", Request{from, to, -100, "USD"}, "amount"},
+		{"over the limit", Request{from, to, MaxAmount + 1, "USD"}, "amount"},
 		{"bad currency", Request{from, to, 100, "usd"}, "currency"},
 	}
 	for _, tt := range tests {

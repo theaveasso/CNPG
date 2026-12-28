@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"slices"
 	"testing"
 
@@ -39,11 +38,10 @@ func (f *fakeJetStream) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jetstr
 
 func newTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("WALLET_TEST_DATABASE_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	pool, err := postgres.NewPool(t.Context(), dsn, 5)
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 5)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

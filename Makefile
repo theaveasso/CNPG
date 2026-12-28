@@ -29,28 +29,32 @@ generate:
 	@buf lint
 	@buf generate
 
-TEST_DB := postgres://cnpg:supersecret@localhost:5432
+PKGS ?= ./...
 
-.PHONY: test-db test
+.PHONY: test test-integration test-race cover fuzz loadtest
 
-test-db:
-	-docker compose exec -T postgres createdb -U cnpg wallet_test
-	-docker compose exec -T postgres createdb -U cnpg auth_test
-	-docker compose exec -T postgres createdb -U cnpg transfer_test
-	-docker compose exec -T postgres createdb -U cnpg notification_test
-	@migrate -path db/wallet/migrations -database "$(TEST_DB)/wallet_test?sslmode=disable" up
-	@migrate -path db/auth/migrations -database "$(TEST_DB)/auth_test?sslmode=disable" up
-	@migrate -path db/transfer/migrations -database "$(TEST_DB)/transfer_test?sslmode=disable" up
-	@migrate -path db/notification/migrations -database "$(TEST_DB)/notification_test?sslmode=disable" up
-
-test: export WALLET_TEST_DATABASE_URL = $(TEST_DB)/wallet_test?sslmode=disable
-test: export AUTH_TEST_DATABASE_URL = $(TEST_DB)/auth_test?sslmode=disable
-test: export TRANSFER_TEST_DATABASE_URL = $(TEST_DB)/transfer_test?sslmode=disable
-test: export NOTIFICATION_TEST_DATABASE_URL = $(TEST_DB)/notification_test?sslmode=disable
-test: export NOTIFICATION_TEST_NATS_URL = nats://localhost:4222
-test: export GATEWAY_TEST_REDIS_URL = redis://localhost:6379
+# Fast tests, without Docker.
 test:
-	go test -count=1 ./...
+	go test -short -count=1 $(TESTFLAGS) $(PKGS)
+
+# Every test, on throwaway containers.
+test-integration:
+	go test -count=1 -p 4 $(TESTFLAGS) $(PKGS)
+
+test-race:
+	go test -race -count=1 -p 4 $(TESTFLAGS) $(PKGS)
+
+cover:
+	go test -count=1 -p 4 -coverprofile=cover.out $(TESTFLAGS) $(PKGS)
+	go tool cover -func=cover.out
+
+fuzz:
+	go test -run=NONE -fuzz=FuzzDecodeCursor -fuzztime=20s ./internal/wallet
+
+# Needs every service running, with GATEWAY_IP_LIMIT=1000.
+BASE_URL ?= http://host.docker.internal:8080
+loadtest:
+	docker run --rm -i -e BASE_URL=$(BASE_URL) grafana/k6:2.4.0 run - < loadtest/transfers.js
 
 .PHONY: test-alerts
 

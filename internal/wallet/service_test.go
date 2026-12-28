@@ -2,7 +2,6 @@ package wallet
 
 import (
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -16,15 +15,15 @@ import (
 
 func newTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("WALLET_TEST_DATABASE_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	pool, err := postgres.NewPool(t.Context(), dsn, 5)
+	pool, err := postgres.NewPool(t.Context(), postgresURL, 5)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
+	t.Cleanup(func() { checkBooks(t, pool) })
 	return pool
 }
 

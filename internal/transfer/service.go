@@ -24,6 +24,9 @@ const (
 	StatusCompleted = transferdb.TransferStatusCompleted
 	StatusFailed    = transferdb.TransferStatusFailed
 
+	// MaxAmount is the wallet's limit too.
+	MaxAmount = 100_000_000
+
 	leaseSeconds  = 60
 	runTimeout    = 30 * time.Second
 	unlockTimeout = 5 * time.Second
@@ -133,8 +136,11 @@ func (r Request) check() (from, to uuid.UUID, err error) {
 	} else if from == to {
 		v.Add("to", "must be a different wallet")
 	}
-	if r.Amount <= 0 {
+	switch {
+	case r.Amount <= 0:
 		v.Add("amount", "must be a positive number of minor units")
+	case r.Amount > MaxAmount:
+		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
 	}
 	if !currencyCode.MatchString(r.Currency) {
 		v.Add("currency", "must be a three letter ISO 4217 code, like KHR")

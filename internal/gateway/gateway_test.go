@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -119,12 +118,11 @@ func TestCORS(t *testing.T) {
 
 func TestRateLimitConcurrent(t *testing.T) {
 	t.Parallel()
-	url := os.Getenv("GATEWAY_TEST_REDIS_URL")
-	if url == "" {
-		t.Skip("GATEWAY_TEST_REDIS_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
 	key := "test:" + uuid.NewString()
-	h := NewLimiter(newTestRedis(t, url), 5, time.Hour).Middleware(func(*http.Request) string { return key })(ok)
+	h := NewLimiter(newTestRedis(t, redisURL), 5, time.Hour).Middleware(func(*http.Request) string { return key })(ok)
 
 	const n = 20
 	var allowed atomic.Int32

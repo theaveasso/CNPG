@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -29,13 +28,12 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-func testPool(t *testing.T, env string) *pgxpool.Pool {
+func testPool(t *testing.T, url string) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv(env)
-	if dsn == "" {
-		t.Skip(env + " is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	pool, err := postgres.NewPool(t.Context(), dsn, 5)
+	pool, err := postgres.NewPool(t.Context(), url, 5)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -55,11 +53,10 @@ func serveRPC(t *testing.T, verifier *authn.Verifier, register func(*grpc.Server
 
 func TestTransferThroughServices(t *testing.T) {
 	t.Parallel()
-	redisURL := os.Getenv("GATEWAY_TEST_REDIS_URL")
-	if redisURL == "" {
-		t.Skip("GATEWAY_TEST_REDIS_URL is not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	walletPool, transferPool := testPool(t, "WALLET_TEST_DATABASE_URL"), testPool(t, "TRANSFER_TEST_DATABASE_URL")
+	walletPool, transferPool := testPool(t, walletURL), testPool(t, transferURL)
 
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
