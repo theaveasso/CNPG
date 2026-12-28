@@ -158,5 +158,34 @@ run-eventlog:
 run-auth:
 	go run ./cmd/auth
 
+.PHONY: run-job job-runs reconciliation provider-file import-settlement trial-balance
+
+WALLET_SQL := docker compose exec -T postgres psql -U cnpg -d wallet
+FILE       ?= settlement.csv
+DAY        ?=
+
+# Runs a job now, whether the wallet is running or not: reconcile or retention.
+run-job:
+	$(if $(JOB),,$(error usage: make run-job JOB=reconcile))
+	@go run ./cmd/wallet -run-job $(JOB)
+
+job-runs:
+	@$(WALLET_SQL) -c "SELECT id, job, slot, status, started_at, finished_at - started_at AS took, left(error, 50) AS error FROM job_runs ORDER BY id DESC LIMIT 20"
+
+# What the last reconciliation found.
+reconciliation:
+	@$(WALLET_SQL) -c "SELECT d->>'check' AS problem, d->>'currency' AS currency, d->>'expected' AS expected, d->>'actual' AS actual, d->>'ref' AS ref FROM job_runs, jsonb_array_elements(summary->'discrepancies') AS d WHERE id = (SELECT max(id) FROM job_runs WHERE job = 'reconcile' AND status = 'succeeded')"
+
+# Pretends to be the payment provider: writes the file it would send for DAY, today by default.
+provider-file:
+	@$(WALLET_SQL) --csv -v day=$(DAY) < scripts/provider-file.sql > $(FILE)
+
+import-settlement:
+	@go run ./cmd/wallet -import-settlement $(FILE) $(if $(DAY),-day $(DAY))
+
+# As CSV, up to the end of DAY, today by default.
+trial-balance:
+	@go run ./cmd/wallet -trial-balance $(if $(DAY),-day $(DAY))
+
 keys:
 	go run ./cmd/keygen

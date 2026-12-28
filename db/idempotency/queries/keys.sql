@@ -30,4 +30,9 @@ WHERE scope = @scope AND key = @key AND status = 'in_progress';
 
 -- name: DeleteExpiredKeys :execrows
 DELETE FROM idempotency_keys
-WHERE expires_at < now();
+WHERE (scope, key) IN (
+    SELECT k.scope, k.key FROM idempotency_keys k
+    WHERE k.expires_at < now()
+    ORDER BY k.expires_at
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED);

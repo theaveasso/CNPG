@@ -64,6 +64,23 @@ groups:
         annotations:
           summary: "Transfer can't reach Redis: Postgres is counting for the risk rules"
 
+      - alert: BooksAreOff
+        # Every copy of the wallet reports the same number, read from the database.
+        expr: max by (service) (reconciliation_discrepancies) > 0
+        annotations:
+          summary: "{{ $labels.service }}: the last reconciliation found {{ $value }} problems, see make reconciliation"
+
+      - alert: JobFailed
+        expr: sum by (service, name) (increase(job_runs_total{status="failed"}[15m])) > 0
+        annotations:
+          summary: "{{ $labels.service }}: the {{ $labels.name }} job failed, see make job-runs"
+
+      - alert: JobOverdue
+        expr: max by (service, name) (job_overdue_seconds) > 3600
+        for: 5m
+        annotations:
+          summary: "{{ $labels.service }}: the {{ $labels.name }} job is {{ $value | humanizeDuration }} late"
+
       - alert: NewDeadLetters
         expr: increase(notification_dead_letters_total[10m]) > 0
         annotations:

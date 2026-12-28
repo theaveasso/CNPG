@@ -63,11 +63,16 @@ func (q *Queries) CompleteKey(ctx context.Context, arg CompleteKeyParams) (int64
 
 const deleteExpiredKeys = `-- name: DeleteExpiredKeys :execrows
 DELETE FROM idempotency_keys
-WHERE expires_at < now()
+WHERE (scope, key) IN (
+    SELECT k.scope, k.key FROM idempotency_keys k
+    WHERE k.expires_at < now()
+    ORDER BY k.expires_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED)
 `
 
-func (q *Queries) DeleteExpiredKeys(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredKeys)
+func (q *Queries) DeleteExpiredKeys(ctx context.Context, batchSize int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredKeys, batchSize)
 	if err != nil {
 		return 0, err
 	}

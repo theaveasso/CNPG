@@ -46,12 +46,16 @@ func (s *Store) ListEntries(ctx context.Context, id uuid.UUID, before int64, lim
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
-	if s.tx != nil {
-		return fn(s.q)
-	}
-	return postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
+	return s.inPgxTx(ctx, func(tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
 	})
+}
+
+func (s *Store) inPgxTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if s.tx != nil {
+		return fn(s.tx)
+	}
+	return postgres.InTxRetry(ctx, s.pool, fn)
 }
 
 func (s *Store) PostTransaction(ctx context.Context, nt NewTransaction) (Transaction, error) {

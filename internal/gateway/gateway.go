@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -16,13 +17,15 @@ import (
 )
 
 const (
-	authTimeout    = 5 * time.Second
-	webhookTimeout = 5 * time.Second
+	authTimeout      = 5 * time.Second
+	webhookTimeout   = 5 * time.Second
+	statementTimeout = time.Minute
 )
 
 type Config struct {
 	AuthURL   *url.URL               // the auth service, over HTTP
 	Webhooks  *url.URL               // the webhook service, over HTTP
+	WalletURL *url.URL               // the wallet service, over HTTP, for files
 	Wallet    *walletclient.Client   // the wallet service, over gRPC
 	Transfer  *transferclient.Client // the transfer service, over gRPC
 	Verifier  *authn.Verifier
@@ -59,6 +62,8 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}/balance", private(wallet.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(wallet.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", private(wallet.listEntries))
+	// A statement is a file of any length, so it is passed on as it comes.
+	mux.Handle("GET /v1/wallets/{id}/statement.csv", cfg.Verifier.Require(byUser(download(statementTimeout)(newProxy(cfg.WalletURL)))))
 
 	fx := &fxHandler{client: cfg.Wallet}
 	mux.Handle("POST /v1/fx/quotes", private(fx.quote))
@@ -93,6 +98,19 @@ func timeout(d time.Duration) httpx.Middleware {
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
+	}
+}
+
+// download gives one response more time than the server's own limits.
+func download(d time.Duration) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return timeout(d)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d)); err != nil {
+				httpx.Error(w, r, fmt.Errorf("allow a long download: %w", err))
+				return
+			}
+			next.ServeHTTP(w, r)
+		}))
 	}
 }
 

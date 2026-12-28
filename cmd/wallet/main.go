@@ -24,6 +24,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/jobs"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
@@ -41,13 +42,19 @@ import (
 var version = "dev"
 
 func main() {
+	cmd := registerCommands()
 	cli.Main(cli.Service{
 		Name:        "wallet",
 		Version:     version,
 		ProbeAddr:   probeAddr,
 		DatabaseURL: databaseURL,
 		Migrations:  db.Migrations("wallet"),
-		Run:         run,
+		Run: func() error {
+			if cmd.given() {
+				return cmd.run(os.Stdout)
+			}
+			return run()
+		},
 	})
 }
 
@@ -92,6 +99,7 @@ func run() error {
 	}
 	defer pgpool.Close()
 	outbox.RegisterMetrics(pgpool)
+	wallet.RegisterMetrics(pgpool)
 
 	rdb, err := redis.NewClient(cfg.RedisUrl)
 	if err != nil {
@@ -167,8 +175,15 @@ func run() error {
 	var work sync.WaitGroup
 	work.Go(func() { outbox.NewRelay(pgpool, js, logger).Run(workCtx) })
 	work.Go(func() { walletStore.ExpireHolds(workCtx) })
-	work.Go(func() { walletStore.CleanupQuotes(workCtx, time.Hour) })
+
+	// Every copy of the service waits to lead, and only the leader runs the jobs. They stop
+	// as soon as we are asked to, so another copy can take over.
+	runner := jobs.NewRunner(pgpool, logger, walletJobs(pgpool, cfg.Jobs)...)
+	runner.RegisterMetrics()
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	work.Go(func() { jobs.NewElector(pgpool, "wallet", logger).Run(jobsCtx, runner.Run) })
 	defer func() {
+		stopJobs()
 		stopWork()
 		work.Wait()
 	}()
@@ -196,8 +211,6 @@ func run() error {
 	if cfg.Env == "dev" {
 		reflection.Register(grpcSrv)
 	}
-
-	go keys.Cleanup(ctx, time.Hour)
 
 	context.AfterFunc(ctx, healthSrv.Shutdown)
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))

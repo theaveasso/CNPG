@@ -12,6 +12,29 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 )
 
+const deletePublished = `-- name: DeletePublished :execrows
+DELETE FROM outbox
+WHERE seq IN (
+    SELECT o.seq FROM outbox o
+    WHERE o.published_at < now() - make_interval(secs => $1::float8)
+    ORDER BY o.seq
+    LIMIT $2
+    FOR UPDATE SKIP LOCKED)
+`
+
+type DeletePublishedParams struct {
+	OlderThanSeconds float64
+	BatchSize        int32
+}
+
+func (q *Queries) DeletePublished(ctx context.Context, arg DeletePublishedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePublished, arg.OlderThanSeconds, arg.BatchSize)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lockUnpublished = `-- name: LockUnpublished :many
 SELECT seq, event_id, subject, payload, trace_context
 FROM outbox

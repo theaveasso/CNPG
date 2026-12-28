@@ -46,6 +46,21 @@ sql:
               go_type: time.Time
 
     - engine: postgresql
+      schema: db/wallet/migrations/000009_job_runs.up.sql
+      queries: db/jobs/queries
+      gen:
+        go:
+          package: jobsdb
+          out: internal/platform/jobs/jobsdb
+          sql_package: pgx/v5
+          overrides:
+            - db_type: timestamptz
+              go_type: time.Time
+            - db_type: timestamptz
+              nullable: true
+              go_type: {import: time, type: Time, pointer: true}
+
+    - engine: postgresql
       schema: db/auth/migrations
       queries: db/auth/queries
       gen:

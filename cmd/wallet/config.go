@@ -30,6 +30,13 @@ type Config struct {
 	FXQuoteTTL      time.Duration
 	FXSpreadBps     int
 	FXFeeBps        int
+	Jobs            jobsConfig
+}
+
+type jobsConfig struct {
+	ReconcileEvery  time.Duration
+	ReconcileAt     time.Duration // how far into each period: 2h, once a day, is 02:00 UTC
+	OutboxRetention time.Duration
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -52,6 +59,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		FXQuoteTTL:      env.Duration("WALLET_FX_QUOTE_TTL", 30*time.Second),
 		FXSpreadBps:     env.Int("WALLET_FX_SPREAD_BPS", 25),
 		FXFeeBps:        env.Int("WALLET_FX_FEE_BPS", 50),
+		Jobs:            loadJobs(env),
 	}
 
 	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
@@ -93,6 +101,24 @@ func (c Config) checkFX(env *config.Env) {
 			env.Invalid(key, "must be between 0 and 1000, which is 10%")
 		}
 	}
+}
+
+func loadJobs(env *config.Env) jobsConfig {
+	c := jobsConfig{
+		ReconcileEvery:  env.Duration("WALLET_RECONCILE_EVERY", 24*time.Hour),
+		ReconcileAt:     env.Duration("WALLET_RECONCILE_AT", 2*time.Hour),
+		OutboxRetention: env.Duration("WALLET_OUTBOX_RETENTION", 7*24*time.Hour),
+	}
+	if c.ReconcileEvery < time.Second {
+		env.Invalid("WALLET_RECONCILE_EVERY", "must be at least 1s")
+	}
+	if c.ReconcileAt < 0 {
+		env.Invalid("WALLET_RECONCILE_AT", "must not be negative")
+	}
+	if c.OutboxRetention < time.Hour {
+		env.Invalid("WALLET_OUTBOX_RETENTION", "must be at least 1h")
+	}
+	return c
 }
 
 func databaseURL(env *config.Env) string {

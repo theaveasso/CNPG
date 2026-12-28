@@ -24,5 +24,11 @@ WHERE id = @id AND transaction_id IS NULL
 RETURNING *;
 
 -- name: DeleteOldQuotes :execrows
+-- Unused ones only, a day after they expire. A used one explains a conversion in the ledger.
 DELETE FROM fx_quotes
-WHERE transaction_id IS NULL AND expires_at < now() - interval '1 day';
+WHERE id IN (
+    SELECT q.id FROM fx_quotes q
+    WHERE q.transaction_id IS NULL AND q.expires_at < now() - interval '1 day'
+    ORDER BY q.expires_at
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED);

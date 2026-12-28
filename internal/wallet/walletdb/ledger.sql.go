@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const balanceBefore = `-- name: BalanceBefore :one
+SELECT coalesce(sum(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END), 0)::bigint AS balance
+FROM entries e
+JOIN accounts a ON a.id = e.account_id
+WHERE e.account_id = $1 AND e.created_at < $2
+`
+
+type BalanceBeforeParams struct {
+	AccountID uuid.UUID `json:"account_id"`
+	Before    time.Time `json:"before"`
+}
+
+func (q *Queries) BalanceBefore(ctx context.Context, arg BalanceBeforeParams) (int64, error) {
+	row := q.db.QueryRow(ctx, balanceBefore, arg.AccountID, arg.Before)
+	var balance int64
+	err := row.Scan(&balance)
+	return balance, err
+}
+
 const createEntry = `-- name: CreateEntry :one
 INSERT INTO entries (transaction_id, account_id, direction, amount, currency)
 VALUES ($1, $2, $3, $4, $5)
@@ -60,6 +79,68 @@ func (q *Queries) CreateTransaction(ctx context.Context, description string) (Tr
 	return i, err
 }
 
+const listEntriesBetween = `-- name: ListEntriesBetween :many
+SELECT e.id, e.created_at, e.transaction_id, t.description, e.direction, e.amount
+FROM entries e
+JOIN transactions t ON t.id = e.transaction_id
+WHERE e.account_id = $1
+    AND e.created_at < $2
+    AND (e.created_at, e.id) > ($3::timestamptz, $4::bigint)
+ORDER BY e.created_at, e.id
+LIMIT $5
+`
+
+type ListEntriesBetweenParams struct {
+	AccountID uuid.UUID `json:"account_id"`
+	Until     time.Time `json:"until"`
+	AfterTime time.Time `json:"after_time"`
+	AfterID   int64     `json:"after_id"`
+	PageSize  int32     `json:"page_size"`
+}
+
+type ListEntriesBetweenRow struct {
+	ID            int64          `json:"id"`
+	CreatedAt     time.Time      `json:"created_at"`
+	TransactionID uuid.UUID      `json:"transaction_id"`
+	Description   string         `json:"description"`
+	Direction     EntryDirection `json:"direction"`
+	Amount        int64          `json:"amount"`
+}
+
+// Oldest first, after the entry (after_time, after_id).
+func (q *Queries) ListEntriesBetween(ctx context.Context, arg ListEntriesBetweenParams) ([]ListEntriesBetweenRow, error) {
+	rows, err := q.db.Query(ctx, listEntriesBetween,
+		arg.AccountID,
+		arg.Until,
+		arg.AfterTime,
+		arg.AfterID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEntriesBetweenRow{}
+	for rows.Next() {
+		var i ListEntriesBetweenRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.TransactionID,
+			&i.Description,
+			&i.Direction,
+			&i.Amount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntriesByAccount = `-- name: ListEntriesByAccount :many
 SELECT e.id, e.transaction_id, e.account_id, e.direction, e.amount, e.currency, e.created_at, t.description
 FROM entries e
@@ -105,6 +186,55 @@ func (q *Queries) ListEntriesByAccount(ctx context.Context, arg ListEntriesByAcc
 			&i.Currency,
 			&i.CreatedAt,
 			&i.Description,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const trialBalance = `-- name: TrialBalance :many
+SELECT currency, coalesce(account, 'total')::text AS account,
+    sum(debit)::bigint AS debits, sum(credit)::bigint AS credits
+FROM (
+    SELECT a.currency,
+        CASE a.kind WHEN 'wallet' THEN 'customer wallets' ELSE a.name END AS account,
+        CASE e.direction WHEN 'debit' THEN e.amount ELSE 0 END AS debit,
+        CASE e.direction WHEN 'credit' THEN e.amount ELSE 0 END AS credit
+    FROM entries e
+    JOIN accounts a ON a.id = e.account_id
+    WHERE e.created_at < $1
+) AS lines
+GROUP BY currency, ROLLUP (account)
+ORDER BY currency, account IS NULL, account
+`
+
+type TrialBalanceRow struct {
+	Currency string `json:"currency"`
+	Account  string `json:"account"`
+	Debits   int64  `json:"debits"`
+	Credits  int64  `json:"credits"`
+}
+
+// Customer wallets are one line. The last line of each currency is its total.
+func (q *Queries) TrialBalance(ctx context.Context, before time.Time) ([]TrialBalanceRow, error) {
+	rows, err := q.db.Query(ctx, trialBalance, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TrialBalanceRow{}
+	for rows.Next() {
+		var i TrialBalanceRow
+		if err := rows.Scan(
+			&i.Currency,
+			&i.Account,
+			&i.Debits,
+			&i.Credits,
 		); err != nil {
 			return nil, err
 		}

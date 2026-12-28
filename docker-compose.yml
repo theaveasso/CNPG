@@ -150,6 +150,9 @@ services:
       WALLET_FX_QUOTE_TTL: ${WALLET_FX_QUOTE_TTL:-}
       WALLET_FX_SPREAD_BPS: ${WALLET_FX_SPREAD_BPS:-}
       WALLET_FX_FEE_BPS: ${WALLET_FX_FEE_BPS:-}
+      WALLET_RECONCILE_EVERY: ${WALLET_RECONCILE_EVERY:-}
+      WALLET_RECONCILE_AT: ${WALLET_RECONCILE_AT:-}
+      WALLET_OUTBOX_RETENTION: ${WALLET_OUTBOX_RETENTION:-}
     secrets: [auth_public_key, transfer_public_key]
     depends_on:
       wallet-migrate: {condition: service_completed_successfully}
@@ -237,6 +240,7 @@ services:
       GATEWAY_AUTH_URL: http://auth:8082
       GATEWAY_WEBHOOK_URL: http://webhook:8085
       GATEWAY_WALLET_ADDR: dns:///wallet:9081
+      GATEWAY_WALLET_URL: http://wallet:8081
       GATEWAY_TRANSFER_ADDR: dns:///transfer:9083
       GATEWAY_REDIS_URL: redis://redis:6379/0
       GATEWAY_IP_LIMIT: ${GATEWAY_IP_LIMIT:-20}

@@ -3,3 +3,4 @@ __debug_bin*
 secrets/
 cover.out
 dist/
+/*.csv

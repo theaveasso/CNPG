@@ -86,11 +86,17 @@ func (q *Queries) CreateQuote(ctx context.Context, arg CreateQuoteParams) (FXQuo
 
 const deleteOldQuotes = `-- name: DeleteOldQuotes :execrows
 DELETE FROM fx_quotes
-WHERE transaction_id IS NULL AND expires_at < now() - interval '1 day'
+WHERE id IN (
+    SELECT q.id FROM fx_quotes q
+    WHERE q.transaction_id IS NULL AND q.expires_at < now() - interval '1 day'
+    ORDER BY q.expires_at
+    LIMIT $1
+    FOR UPDATE SKIP LOCKED)
 `
 
-func (q *Queries) DeleteOldQuotes(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOldQuotes)
+// Unused ones only, a day after they expire. A used one explains a conversion in the ledger.
+func (q *Queries) DeleteOldQuotes(ctx context.Context, batchSize int32) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldQuotes, batchSize)
 	if err != nil {
 		return 0, err
 	}

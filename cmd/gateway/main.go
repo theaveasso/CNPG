@@ -88,6 +88,7 @@ func run() error {
 		Handler: gateway.New(gateway.Config{
 			AuthURL:   cfg.AuthURL,
 			Webhooks:  cfg.WebhookURL,
+			WalletURL: cfg.WalletURL,
 			Wallet:    wallet,
 			Transfer:  transfer,
 			Verifier:  authn.NewVerifier(pub),

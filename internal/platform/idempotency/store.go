@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency/idempotencydb"
+	"github.com/theaveasso/cnpg/internal/platform/jobs"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
@@ -159,22 +160,7 @@ func (s *Store) release(ctx context.Context, k Key) {
 	}
 }
 
-func (s *Store) Cleanup(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-
-		deleted, err := s.q.DeleteExpiredKeys(ctx)
-		if err != nil {
-			slog.WarnContext(ctx, "delete expired keys", "err", err)
-			continue
-		}
-		slog.InfoContext(ctx, "deleted expired keys", "count", deleted)
-	}
+// Expired is the keys that no longer protect anything.
+func (s *Store) Expired() jobs.Purge {
+	return jobs.Purge{Table: "idempotency_keys", Delete: s.q.DeleteExpiredKeys}
 }

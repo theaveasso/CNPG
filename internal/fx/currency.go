@@ -3,6 +3,8 @@ package fx
 import (
 	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 )
 
 // Digits after the decimal point, from ISO 4217. Riel are spent in whole notes, but
@@ -14,15 +16,31 @@ var exponents = map[string]int{
 
 // Format writes an amount in minor units, like 12.50 USD.
 func Format(amount int64, currency string) string {
-	e, ok := exponents[currency]
-	switch {
-	case !ok:
+	d, err := Decimal(amount, currency)
+	if err != nil {
 		return fmt.Sprintf("%d minor units of %s", amount, currency)
-	case e == 0:
-		return fmt.Sprintf("%d %s", amount, currency)
 	}
-	unit := pow10(e).Int64()
-	return fmt.Sprintf("%d.%0*d %s", amount/unit, e, amount%unit, currency)
+	return d + " " + currency
+}
+
+// Decimal writes an amount in minor units as a plain number, like -12.50.
+func Decimal(amount int64, currency string) (string, error) {
+	e, ok := exponents[currency]
+	if !ok {
+		return "", fmt.Errorf("unknown currency %q", currency)
+	}
+	digits, sign := strconv.FormatInt(amount, 10), ""
+	if amount < 0 {
+		digits, sign = digits[1:], "-"
+	}
+	if e == 0 {
+		return sign + digits, nil
+	}
+	if missing := e + 1 - len(digits); missing > 0 {
+		digits = strings.Repeat("0", missing) + digits
+	}
+	point := len(digits) - e
+	return sign + digits[:point] + "." + digits[point:], nil
 }
 
 func pow10(n int) *big.Int {

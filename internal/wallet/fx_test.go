@@ -460,7 +460,7 @@ func TestOldQuotesAreDeleted(t *testing.T) {
 		expires_at = expires_at - interval '2 days' WHERE id IN ($1, $2)`, old, oldUsed); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := alice.store.q.DeleteOldQuotes(t.Context()); err != nil {
+	if _, err := alice.store.q.DeleteOldQuotes(t.Context(), 1000); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]error{fresh: nil, old: ErrQuoteNotFound, oldUsed: nil} {

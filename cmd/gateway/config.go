@@ -28,6 +28,7 @@ type Config struct {
 	Origins         []string
 	AuthURL         *url.URL
 	WebhookURL      *url.URL
+	WalletURL       *url.URL
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -47,6 +48,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		Origins:         strings.Split(env.String("GATEWAY_CORS_ORIGINS", "http://localhost:5173"), ","),
 		AuthURL:         config.Parse(env, "GATEWAY_AUTH_URL", &url.URL{Scheme: "http", Host: "localhost:8082"}, url.Parse),
 		WebhookURL:      config.Parse(env, "GATEWAY_WEBHOOK_URL", &url.URL{Scheme: "http", Host: "localhost:8085"}, url.Parse),
+		WalletURL:       config.Parse(env, "GATEWAY_WALLET_URL", &url.URL{Scheme: "http", Host: "localhost:8081"}, url.Parse),
 	}
 
 	format := "text"

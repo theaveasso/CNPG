@@ -17,6 +17,9 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | Redis is down | requests still work, more slowly and without rate limits. Risk limits still hold: Postgres does the counting |
 | 20 refunds race for one transfer | they never add up to more than the transfer |
 | A transfer looks risky | the money is set aside until a person decides, and goes back if nobody does |
+| Three copies of the wallet run at once | one leader runs the nightly jobs, and another takes over if it dies |
+| Everything was down when a job was due | it runs once when a copy is back |
+| The payment provider's file is imported twice | nothing changes the second time |
 | A service gets `SIGTERM` | it says it isn't ready, finishes the requests in progress, then closes its connections |
 | Several copies of a service start on a new database | one applies the migrations and the others wait for it |
 
@@ -54,7 +57,7 @@ flowchart TD
 |---|---|
 | **gateway** | The public API: checks tokens, limits requests, handles CORS, forwards to the services |
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
-| **wallet** | The ledger, holds, currency conversion, idempotency and events |
+| **wallet** | The ledger, holds, currency conversion, statements, nightly checks, idempotency and events |
 | **transfer** | Moves money between wallets as a saga: check the risk, hold, then capture or release. Reviews and refunds too |
 | **notification** | Emails users when a transfer is sent, received, checked, refunded or fails |
 | **webhook** | Sends the same news to users' own servers: signed, retried and logged |
@@ -67,8 +70,9 @@ flowchart TD
 - Holds take a row lock on the wallet, so transfers can't overdraw it. A hold can expire, and then the money goes back. Transactions retry on serialization failures.
 - Idempotency keys, saved in the same transaction as the money.
 - Currency conversion with quotes that expire and work once. Rates are exact decimals, rounding never favours the customer, and every currency balances on its own.
-
 - Refunds, in full or in parts, by the receiver. A refund is a transfer of its own, linked to the original.
+- A nightly check of the whole ledger, and of our deposits against the payment provider's file.
+- CSV statements whose lines add up from the opening to the closing balance.
 
 **Careful with risk**
 - Rules on how often and how much a user sends, large amounts, new wallets and new recipients. A transfer is allowed, refused, or held for a review.
@@ -223,6 +227,22 @@ The quote shows both things you pay for. All amounts are in minor units:
 
 Send `buy_amount` instead of `sell_amount` to receive an exact amount.
 
+### Download a statement
+
+```bash
+TODAY=$(date -u +%F)
+curl -s "$API/v1/wallets/$WALLET/statement.csv?from=$TODAY&to=$TODAY" -H "Authorization: Bearer $TOKEN"
+```
+
+```
+date,description,amount,balance,currency,transaction_id
+2026-01-02T00:00:00Z,opening balance,,0.00,USD,
+2026-01-02T09:29:45Z,deposit,50.00,50.00,USD,b1279d77-7ea0-4d57-806a-023083d3f0d7
+2026-01-03T00:00:00Z,closing balance,,50.00,USD,
+```
+
+`from` and `to` are days in UTC, both included, up to a year. A statement with no closing balance was cut off, so download it again. A description that a spreadsheet could run as a formula gets a `'` in front.
+
 ## Exchange rates
 
 By default the wallet uses one made-up rate, 4012.5 KHR to the dollar, and calls nobody. That is for development: with `APP_ENV=prod` and no `WALLET_FX_RATES_URL`, it refuses to quote. A rates URL must answer with the time its rates were set:
@@ -339,6 +359,57 @@ curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER
 | `TRANSFER_RISK_USD_RATES` | `KHR=4000` | units of each currency in a US dollar, only for these limits. A currency that isn't here needs a review |
 | `TRANSFER_REDIS_URL` | `redis://localhost:6379/0` | where the counting happens |
 
+## Jobs and checks
+
+| Job | When | What it does |
+|---|---|---|
+| `reconcile` | every day at 02:00 UTC | checks the books, and changes nothing |
+| `retention` | every hour | deletes published events after 7 days, unused quotes a day after they expire, expired idempotency keys, and job history after 90 days. Never the ledger |
+
+The copies of the wallet pick one leader with a Postgres lock, and only the leader runs jobs. If it loses the connection that holds the lock, it stops its job and another copy runs it again. That connection must go straight to Postgres, or through a proxy that doesn't share connections. A job that fails is tried 3 times, a minute apart. If a job was missed, only its latest run is made up. A new database counts as a missed run, so both jobs run the first time the wallet starts.
+
+| Command | What it does |
+|---|---|
+| `make run-job JOB=reconcile` | runs a job now, unless it is already running |
+| `make job-runs` | the last 20 runs, and how each one ended |
+| `make reconciliation` | what the last check of the books found |
+| `make trial-balance DAY=2026-01-02` | every ledger account up to the end of a day, as CSV |
+
+`reconcile` looks for:
+
+| Check | What is wrong |
+|---|---|
+| `trial_balance`, `unbalanced_transaction` | debits and credits differ, in all or in one transaction |
+| `overdrawn_wallet` | a customer has less than nothing |
+| `holds_account` | it isn't the sum of the open holds |
+| `fx_position`, `fx_fees` | they aren't what the used quotes say |
+| `settlement_missing` | we have a deposit the provider didn't report, for more than two days |
+| `settlement_extra` | the provider was paid, and we have no deposit |
+| `settlement_different` | the amount or currency differs, or it was paid twice |
+
+### Compare with the payment provider
+
+There is no real provider yet, so `make provider-file` writes the file one would send, from the deposits in the ledger. Before you import it, change an amount or delete a line to see what the check finds.
+
+```bash
+make provider-file DAY=2026-01-02
+make import-settlement FILE=settlement.csv
+```
+
+```
+provider_ref,reference,amount,currency,paid_at
+pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-01-02T09:29:45Z
+```
+
+`reference` is our transaction ID, and `amount` is in minor units. A file is for one UTC day, and is saved whole or not at all. Import a day after it has ended: a deposit made after the file was written looks missing. A payment can turn up in a later file, and then it is no longer missing. A file that changes a payment already imported is refused. An empty file needs `DAY`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `WALLET_RECONCILE_EVERY` | `24h` | how often to check the books |
+| `WALLET_RECONCILE_AT` | `2h` | how long after midnight UTC |
+| `WALLET_OUTBOX_RETENTION` | `168h` | how long published events are kept, at least `1h` |
+| `GATEWAY_WALLET_URL` | `http://localhost:8081` | where the gateway gets statements |
+
 ## See what it's doing
 
 | Open | To see |
@@ -346,7 +417,7 @@ curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, unsent emails, expired reviews |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -363,6 +434,7 @@ curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER
 | `GET /v1/wallets/{id}` | one wallet | token |
 | `GET /v1/wallets/{id}/balance` | its balance | token |
 | `GET /v1/wallets/{id}/entries` | its history, in pages (`limit`, `cursor`) | token |
+| `GET /v1/wallets/{id}/statement.csv` | a statement for some days (`from`, `to`) | token |
 | `POST /v1/wallets/{id}/deposits` | add money, in the wallet's own currency | token, `Idempotency-Key` |
 | `POST /v1/fx/quotes` | a price for converting between two of your wallets | token |
 | `GET /v1/fx/quotes/{id}` | one quote: `open`, `used` or `expired` | token |
@@ -393,17 +465,18 @@ internal/
   notification/      transfer emails, retries and dead letters
   transfer/          the transfer saga, reviews, refunds, its worker and gRPC server
     risk/            rules, limits and the counting in Redis
-  wallet/            ledger, holds, conversions, REST and gRPC servers
+  wallet/            ledger, holds, conversions, statements, checks, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
   webhook/           endpoints, secrets, deliveries and the worker that sends them
     signature/       signs and checks webhooks
-  platform/          shared pieces: errors, logging, health checks, migrations, idempotency, outbox, test containers, ...
+  platform/          shared pieces: errors, logging, health checks, migrations, idempotency, outbox, scheduled jobs, test containers, ...
 db/                  migrations, built into the services, and SQL queries
 proto/               gRPC contracts
 gen/                 code generated by buf
 deploy/              Postgres, Prometheus and Grafana settings
 loadtest/            k6 load test
+scripts/             steady traffic, and the pretend provider's file
 Dockerfile           one for all six services
 .github/workflows/   CI
 ```

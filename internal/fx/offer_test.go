@@ -2,6 +2,7 @@ package fx
 
 import (
 	"errors"
+	"math"
 	"math/big"
 	"math/rand/v2"
 	"testing"
@@ -65,6 +66,29 @@ func TestFormat(t *testing.T) {
 		if got := Format(tt.amount, tt.currency); got != tt.want {
 			t.Errorf("Format(%d, %s) = %q, want %q", tt.amount, tt.currency, got, tt.want)
 		}
+	}
+}
+
+func TestDecimal(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		amount int64
+		want   string
+	}{
+		{0, "0.00"},
+		{5, "0.05"},
+		{-5, "-0.05"},
+		{-1250, "-12.50"},
+		{math.MaxInt64, "92233720368547758.07"},
+		{math.MinInt64, "-92233720368547758.08"},
+	}
+	for _, tt := range tests {
+		if got, err := Decimal(tt.amount, "USD"); got != tt.want || err != nil {
+			t.Errorf("Decimal(%d) = %q, %v; want %q", tt.amount, got, err, tt.want)
+		}
+	}
+	if _, err := Decimal(1, "XXX"); err == nil {
+		t.Error("unknown currency: err = nil, want an error")
 	}
 }
 

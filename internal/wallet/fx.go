@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/theaveasso/cnpg/internal/fx"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/jobs"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
@@ -267,21 +267,7 @@ func quoteCurrency(q walletdb.FXQuote) string {
 	return q.BuyCurrency
 }
 
-// CleanupQuotes deletes quotes nobody used, a day after they expire.
-func (s *Store) CleanupQuotes(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		deleted, err := s.q.DeleteOldQuotes(ctx)
-		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "delete old quotes", "err", err)
-		} else if deleted > 0 {
-			slog.InfoContext(ctx, "deleted old quotes", "count", deleted)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
+// OldQuotes is the quotes nobody used, a day after they expire.
+func (s *Store) OldQuotes() jobs.Purge {
+	return jobs.Purge{Table: "fx_quotes", Delete: s.q.DeleteOldQuotes}
 }

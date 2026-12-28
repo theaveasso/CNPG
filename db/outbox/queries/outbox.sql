@@ -10,3 +10,12 @@ FOR UPDATE SKIP LOCKED;
 UPDATE outbox
 SET published_at = now()
 WHERE seq = ANY(@seq::bigint[]);
+
+-- name: DeletePublished :execrows
+DELETE FROM outbox
+WHERE seq IN (
+    SELECT o.seq FROM outbox o
+    WHERE o.published_at < now() - make_interval(secs => @older_than_seconds::float8)
+    ORDER BY o.seq
+    LIMIT @batch_size
+    FOR UPDATE SKIP LOCKED);

@@ -11,11 +11,20 @@ tests:
       - {series: 'rpc_duration_seconds_count{service="wallet",code="FailedPrecondition"}', values: '0+100x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '5x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '3x60'}
+      - {series: 'reconciliation_discrepancies{service="wallet"}', values: '_x20 0x40'}
+      - {series: 'job_runs_total{service="wallet",name="reconcile",status="succeeded"}', values: '0+1x60'}
+      - {series: 'job_runs_total{service="wallet",name="reconcile",status="failed"}', values: '2x60'}
+      - {series: 'job_runs_total{service="wallet",name="reconcile",status="stopped"}', values: '0+1x60'}
+      - {series: 'job_overdue_seconds{service="wallet",name="reconcile"}', values: '0x60'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="approve"}', values: '0+1x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '2x60'}
       - {series: 'risk_velocity_fallbacks_total{service="transfer"}', values: '7x60'}
     alert_rule_test:
+      - {eval_time: 1m, alertname: BooksAreOff}
+      - {eval_time: 10m, alertname: BooksAreOff}
+      - {eval_time: 10m, alertname: JobFailed}
+      - {eval_time: 10m, alertname: JobOverdue}
       - {eval_time: 10m, alertname: ServiceDown}
       - {eval_time: 10m, alertname: HighErrorRate}
       - {eval_time: 10m, alertname: OutboxStuck}
@@ -71,6 +80,10 @@ tests:
       - {series: 'rpc_duration_seconds_count{service="transfer",code="Internal"}', values: '0+50x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '120x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '0x30 1x30'}
+      - {series: 'reconciliation_discrepancies{service="wallet",instance="a"}', values: '0x30 2x30'}
+      - {series: 'reconciliation_discrepancies{service="wallet",instance="b"}', values: '0x30 2x30'}
+      - {series: 'job_runs_total{service="wallet",name="reconcile",status="failed"}', values: '0x30 1x30'}
+      - {series: 'job_overdue_seconds{service="wallet",name="reconcile"}', values: '0x15 3700+15x45'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '0x30 1x30'}
       - {series: 'risk_velocity_fallbacks_total{service="transfer"}', values: '0+1x60'}
@@ -113,3 +126,20 @@ tests:
         exp_alerts:
           - exp_labels: {service: transfer}
             exp_annotations: {summary: "Transfer can't reach Redis: Postgres is counting for the risk rules"}
+      - {eval_time: 5m, alertname: BooksAreOff}
+      - eval_time: 10m
+        alertname: BooksAreOff
+        exp_alerts:
+          - exp_labels: {service: wallet}
+            exp_annotations: {summary: "wallet: the last reconciliation found 2 problems, see make reconciliation"}
+      - eval_time: 10m
+        alertname: JobFailed
+        exp_alerts:
+          - exp_labels: {service: wallet, name: reconcile}
+            exp_annotations: {summary: "wallet: the reconcile job failed, see make job-runs"}
+      - {eval_time: 8m, alertname: JobOverdue}
+      - eval_time: 10m
+        alertname: JobOverdue
+        exp_alerts:
+          - exp_labels: {service: wallet, name: reconcile}
+            exp_annotations: {summary: "wallet: the reconcile job is 1h 7m 40s late"}
