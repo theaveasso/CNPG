@@ -8,7 +8,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 )
 
 const serviceConfig = `{
@@ -47,9 +47,10 @@ type Client struct {
 	conn *grpc.ClientConn
 }
 
-func New(target string, timeout time.Duration, opts ...grpc.DialOption) (*Client, error) {
+// New calls the service at target. creds prove who we are, and check who answers.
+func New(target string, creds credentials.TransportCredentials, timeout time.Duration, opts ...grpc.DialOption) (*Client, error) {
 	opts = append([]grpc.DialOption{
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithDefaultServiceConfig(serviceConfig),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithChainUnaryInterceptor(grpcx.PropagateRequestID, grpcx.Deadline(timeout)),

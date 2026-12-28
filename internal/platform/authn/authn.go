@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,9 +31,22 @@ var (
 	ErrInvalidToken = fmt.Errorf("%w: invalid or expired access token", apperr.ErrUnauthenticated)
 )
 
+// RoleReviewer may decide about transfers that look risky.
+const RoleReviewer = "reviewer"
+
+// Claims is what a token says about its user.
+type Claims struct {
+	UserID uuid.UUID
+	Roles  []string
+}
+
+type tokenClaims struct {
+	jwt.RegisteredClaims
+	Roles []string `json:"roles,omitempty"`
+}
+
 type Verifier struct {
-	key    ed25519.PublicKey
-	keyID  string
+	keys   func() keySet
 	parser *jwt.Parser
 
 	services []trustedService
@@ -43,10 +57,23 @@ type trustedService struct {
 	methods  []string
 }
 
-func NewVerifier(key ed25519.PublicKey) *Verifier {
+func NewVerifier(public ed25519.PublicKey) *Verifier {
+	keys := keySet{{public: public}}
+	return newVerifier(func() keySet { return keys })
+}
+
+// LoadVerifier accepts every key in the file. It notices when the file changes.
+func LoadVerifier(path string) (*Verifier, error) {
+	keys, err := loadKeys(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return newVerifier(keys), nil
+}
+
+func newVerifier(keys func() keySet) *Verifier {
 	return &Verifier{
-		key:   key,
-		keyID: KeyID(key),
+		keys: keys,
 		parser: jwt.NewParser(
 			jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 			jwt.WithIssuer(Issuer),
@@ -63,23 +90,21 @@ func KeyID(key ed25519.PublicKey) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:8])
 }
 
-func (v *Verifier) Verify(token string) (uuid.UUID, error) {
-	var claims jwt.RegisteredClaims
+func (v *Verifier) Verify(token string) (Claims, error) {
+	var claims tokenClaims
 	if _, err := v.parser.ParseWithClaims(token, &claims, v.keyFor); err != nil {
-		return uuid.Nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return Claims{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 	userID, err := uuid.Parse(claims.Subject)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: bad subject: %w", ErrInvalidToken, err)
+		return Claims{}, fmt.Errorf("%w: bad subject: %w", ErrInvalidToken, err)
 	}
-	return userID, nil
+	return Claims{UserID: userID, Roles: claims.Roles}, nil
 }
 
 func (v *Verifier) keyFor(t *jwt.Token) (any, error) {
-	if t.Header["kid"] != v.keyID {
-		return nil, fmt.Errorf("unknown key id %v", t.Header["kid"])
-	}
-	return v.key, nil
+	id, _ := t.Header["kid"].(string)
+	return v.keys().find(id, time.Now())
 }
 
 func (v *Verifier) Require(next http.Handler) http.Handler {
@@ -91,7 +116,7 @@ func (v *Verifier) Require(next http.Handler) http.Handler {
 			return
 		}
 
-		userID, err := v.Verify(token)
+		claims, err := v.Verify(token)
 		if err != nil {
 			slog.InfoContext(r.Context(), "access token rejected", "err", err)
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -99,7 +124,7 @@ func (v *Verifier) Require(next http.Handler) http.Handler {
 			return
 		}
 
-		next.ServeHTTP(w, r.WithContext(withUserID(r.Context(), userID)))
+		next.ServeHTTP(w, r.WithContext(withClaims(r.Context(), claims)))
 	})
 }
 
@@ -108,14 +133,28 @@ func bearerToken(header string) (string, bool) {
 	return token, strings.EqualFold(scheme, "Bearer") && token != ""
 }
 
-type userIDKey struct{}
+// RequireRole lets a user through only if their token has the role. It comes after Require.
+func RequireRole(role string) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, _ := r.Context().Value(claimsKey{}).(Claims)
+			if !slices.Contains(claims.Roles, role) {
+				httpx.Error(w, r, fmt.Errorf("%w: only a %s can do this", apperr.ErrForbidden, role))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
 
-func withUserID(ctx context.Context, id uuid.UUID) context.Context {
-	ctx = context.WithValue(ctx, userIDKey{}, id)
-	return logging.With(ctx, slog.String("user_id", id.String()))
+type claimsKey struct{}
+
+func withClaims(ctx context.Context, c Claims) context.Context {
+	ctx = context.WithValue(ctx, claimsKey{}, c)
+	return logging.With(ctx, slog.String("user_id", c.UserID.String()))
 }
 
 func UserID(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(userIDKey{}).(uuid.UUID)
-	return id, ok
+	c, ok := ctx.Value(claimsKey{}).(Claims)
+	return c.UserID, ok
 }

@@ -23,6 +23,12 @@ func Chain(h http.Handler, mw ...Middleware) http.Handler {
 	return h
 }
 
+// Standard is what every API has around its routes. The ones in mw run last, closest to them.
+func Standard(mux *http.ServeMux, logger *slog.Logger, mw ...Middleware) http.Handler {
+	h := Chain(Routes(mux), mw...)
+	return Chain(h, Observe(), RequestID, AccessLog(logger), Recover(logger))
+}
+
 func (w *statusRecorder) WriteHeader(status int) {
 	if w.status == 0 {
 		w.status = status

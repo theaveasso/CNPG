@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/auth/authdb"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/audit"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
@@ -25,20 +26,28 @@ var (
 type User struct {
 	ID        uuid.UUID
 	Email     string
+	Roles     []string
 	CreatedAt time.Time
 }
 
 type Store struct {
-	pool *pgxpool.Pool
-	q    *authdb.Queries
+	pool   *pgxpool.Pool
+	q      *authdb.Queries
+	limits LoginLimits
 }
 
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool, q: authdb.New(pool)}
+func NewStore(pool *pgxpool.Pool, limits LoginLimits) *Store {
+	return &Store{pool: pool, q: authdb.New(pool), limits: limits}
 }
 
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
-	u, err := s.q.CreateUser(ctx, authdb.CreateUserParams{Email: email, PasswordHash: passwordHash})
+	var u authdb.User
+	err := s.inTx(ctx, func(tx pgx.Tx, q *authdb.Queries) (err error) {
+		if u, err = q.CreateUser(ctx, authdb.CreateUserParams{Email: email, PasswordHash: passwordHash}); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Actor: audit.User(u.ID), Action: "user.registered", Target: audit.User(u.ID)})
+	})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
 		return User{}, ErrEmailTaken
 	}
@@ -59,23 +68,35 @@ func (s *Store) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	return toUser(u), nil
 }
 
-func (s *Store) GetCredentials(ctx context.Context, email string) (uuid.UUID, string, error) {
+func (s *Store) GetCredentials(ctx context.Context, email string) (User, string, error) {
 	u, err := s.q.GetUserByEmail(ctx, email)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, "", ErrUserNotFound
+		return User{}, "", ErrUserNotFound
 	}
 	if err != nil {
-		return uuid.Nil, "", fmt.Errorf("get credentials: %w", err)
+		return User{}, "", fmt.Errorf("get credentials: %w", err)
 	}
-	return u.ID, u.PasswordHash, nil
+	return toUser(u), u.PasswordHash, nil
 }
 
-func (s *Store) StartSession(ctx context.Context, userID uuid.UUID, tokenHash []byte, expiresAt time.Time) error {
-	err := s.q.CreateRefreshToken(ctx, authdb.CreateRefreshTokenParams{
-		UserID:    userID,
-		TokenHash: tokenHash,
-		FamilyID:  uuid.New(),
-		ExpiresAt: expiresAt,
+func (s *Store) StartSession(ctx context.Context, a attempt, userID uuid.UUID, tokenHash []byte, expiresAt time.Time) error {
+	family := uuid.New()
+	err := s.inTx(ctx, func(tx pgx.Tx, q *authdb.Queries) error {
+		if err := a.succeeded(ctx, q); err != nil {
+			return err
+		}
+		err := q.CreateRefreshToken(ctx, authdb.CreateRefreshTokenParams{
+			UserID:    userID,
+			TokenHash: tokenHash,
+			FamilyID:  family,
+			ExpiresAt: expiresAt,
+		})
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Actor: audit.User(userID), Action: "login.succeeded", Target: audit.User(userID), Details: map[string]any{"session": family},
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
@@ -83,10 +104,11 @@ func (s *Store) StartSession(ctx context.Context, userID uuid.UUID, tokenHash []
 	return nil
 }
 
-func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, expiresAt time.Time) (uuid.UUID, error) {
+func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, expiresAt time.Time) (User, error) {
 	var old authdb.RefreshToken
+	var user authdb.User
 	var reused bool
-	err := s.inTx(ctx, func(q *authdb.Queries) error {
+	err := s.inTx(ctx, func(tx pgx.Tx, q *authdb.Queries) error {
 		var err error
 		old, err = q.GetRefreshTokenForUpdate(ctx, oldHash)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -101,12 +123,20 @@ func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, expi
 
 		reused = old.RotatedAt.Valid
 		if reused {
-			_, err := q.RevokeFamily(ctx, old.FamilyID)
-			return err
+			if _, err := q.RevokeFamily(ctx, old.FamilyID); err != nil {
+				return err
+			}
+			return audit.Record(ctx, tx, audit.Event{
+				Action: "session.token_reused", Target: audit.User(old.UserID), Details: map[string]any{"session": old.FamilyID},
+			})
 		}
 
 		if err := q.RotateRefreshToken(ctx, old.ID); err != nil {
 			return fmt.Errorf("retire refresh token: %w", err)
+		}
+		// A role can have changed since the last token.
+		if user, err = q.GetUserByID(ctx, old.UserID); err != nil {
+			return fmt.Errorf("get user: %w", err)
 		}
 		return q.CreateRefreshToken(ctx, authdb.CreateRefreshTokenParams{
 			UserID:    old.UserID,
@@ -117,28 +147,73 @@ func (s *Store) RotateSession(ctx context.Context, oldHash, newHash []byte, expi
 		})
 	})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("rotate session: %w", err)
+		return User{}, fmt.Errorf("rotate session: %w", err)
 	}
 	if reused {
 		slog.WarnContext(ctx, "refresh token reused, session revoked", "user_id", old.UserID, "family_id", old.FamilyID)
-		return uuid.Nil, ErrInvalidRefreshToken
+		return User{}, ErrInvalidRefreshToken
 	}
-	return old.UserID, nil
+	return toUser(user), nil
 }
 
 func (s *Store) EndSession(ctx context.Context, tokenHash []byte) error {
-	if _, err := s.q.RevokeFamilyOf(ctx, tokenHash); err != nil {
+	err := s.inTx(ctx, func(tx pgx.Tx, q *authdb.Queries) error {
+		users, err := q.RevokeFamilyOf(ctx, tokenHash)
+		if err != nil || len(users) == 0 {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{Actor: audit.User(users[0]), Action: "session.ended", Target: audit.User(users[0])})
+	})
+	if err != nil {
 		return fmt.Errorf("end session: %w", err)
 	}
 	return nil
 }
 
-func (s *Store) inTx(ctx context.Context, fn func(q *authdb.Queries) error) error {
+// GrantRole and RevokeRole are for commands: the service itself may not change roles.
+// changed is false if there was nothing to do.
+func (s *Store) GrantRole(ctx context.Context, email, role string) (changed bool, err error) {
+	return s.changeRole(ctx, "role.granted", email, role, func(q *authdb.Queries) (authdb.User, error) {
+		return q.GrantRole(ctx, authdb.GrantRoleParams{Email: email, Role: role})
+	})
+}
+
+func (s *Store) RevokeRole(ctx context.Context, email, role string) (changed bool, err error) {
+	return s.changeRole(ctx, "role.revoked", email, role, func(q *authdb.Queries) (authdb.User, error) {
+		return q.RevokeRole(ctx, authdb.RevokeRoleParams{Email: email, Role: role})
+	})
+}
+
+func (s *Store) changeRole(ctx context.Context, action, email, role string, change func(*authdb.Queries) (authdb.User, error)) (changed bool, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx, q *authdb.Queries) error {
+		changed = false
+		if _, err := q.GetUserByEmail(ctx, email); errors.Is(err, pgx.ErrNoRows) {
+			return ErrUserNotFound
+		} else if err != nil {
+			return err
+		}
+		u, err := change(q)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		changed = true
+		return audit.Record(ctx, tx, audit.Event{Action: action, Target: audit.User(u.ID), Details: map[string]any{"role": role}})
+	})
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", action, err)
+	}
+	return changed, nil
+}
+
+func (s *Store) inTx(ctx context.Context, fn func(tx pgx.Tx, q *authdb.Queries) error) error {
 	return postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
-		return fn(s.q.WithTx(tx))
+		return fn(tx, s.q.WithTx(tx))
 	})
 }
 
 func toUser(u authdb.User) User {
-	return User{ID: u.ID, Email: u.Email, CreatedAt: u.CreatedAt}
+	return User{ID: u.ID, Email: u.Email, Roles: u.Roles, CreatedAt: u.CreatedAt}
 }

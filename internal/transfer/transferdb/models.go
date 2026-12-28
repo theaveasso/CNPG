@@ -60,6 +60,22 @@ func (ns NullTransferStatus) Value() (driver.Value, error) {
 	return string(ns.TransferStatus), nil
 }
 
+type AuditLog struct {
+	Seq int64
+	At  time.Time
+	// user:<id>, operator:<name on the computer that ran a command>, or anonymous.
+	Actor  string
+	Action string
+	Target string
+	// json and not jsonb, which would change the text that was hashed.
+	Details   []byte
+	Client    string
+	RequestID string
+	TraceID   string
+	PrevHash  []byte
+	Hash      []byte
+}
+
 type Outbox struct {
 	Seq          int64
 	EventID      uuid.UUID

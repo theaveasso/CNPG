@@ -2,10 +2,9 @@ package main
 
 import (
 	"log/slog"
-	"strings"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/transfer/risk"
@@ -14,12 +13,15 @@ import (
 type Config struct {
 	Env             string
 	GRPCAddr        string
-	MetricsAddr     string
+	MetricsAddr     string // metrics and probes
+	InternalAddr    string // the review API
+	TLSDir          string
 	ShutdownTimeout time.Duration
 	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
+	OwnerURL        string // who runs the migrations
 	DBMaxConns      int
 	MigrateOnStart  bool
 	WalletAddr      string
@@ -30,7 +32,6 @@ type Config struct {
 	Limits          risk.Limits
 	Rates           risk.Rates
 	ReviewTimeout   time.Duration // then a transfer in review fails
-	Reviewers       []uuid.UUID   // users who may review transfers
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -39,10 +40,13 @@ func loadConfig(env *config.Env) (Config, error) {
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		GRPCAddr:        env.String("TRANSFER_GRPC_ADDR", ":9083"),
 		MetricsAddr:     probeAddr(env),
+		InternalAddr:    env.String("TRANSFER_INTERNAL_ADDR", ":9093"),
+		TLSDir:          env.String("TRANSFER_TLS_DIR", "secrets/tls/transfer"),
 		ShutdownTimeout: env.Duration("TRANSFER_SHUTDOWN_TIMEOUT", 15*time.Second),
 		DrainDelay:      env.Duration("TRANSFER_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DBUrl:           databaseURL(env),
+		OwnerURL:        cli.OwnerURL(env, "transfer"),
 		DBMaxConns:      env.Int("TRANSFER_DB_MAX_CONNS", 10),
 		WalletAddr:      env.String("TRANSFER_WALLET_ADDR", "dns:///localhost:9081"),
 		PublicKeyFile:   env.Required("TRANSFER_AUTH_PUBLIC_KEY_FILE"),
@@ -60,7 +64,6 @@ func loadConfig(env *config.Env) (Config, error) {
 		},
 		Rates:         config.Parse(env, "TRANSFER_RISK_USD_RATES", risk.DefaultRates(), risk.ParseRates),
 		ReviewTimeout: env.Duration("TRANSFER_REVIEW_TIMEOUT", 24*time.Hour),
-		Reviewers:     config.Parse(env, "TRANSFER_REVIEWERS", nil, parseReviewers),
 	}
 
 	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
@@ -80,19 +83,8 @@ func loadConfig(env *config.Env) (Config, error) {
 	if c.ReviewTimeout < time.Second {
 		env.Invalid("TRANSFER_REVIEW_TIMEOUT", "must be at least 1s")
 	}
+	env.Retired("TRANSFER_REVIEWERS", "make grant-role ROLE=reviewer EMAIL=...")
 	return c, env.Err()
-}
-
-func parseReviewers(list string) ([]uuid.UUID, error) {
-	var ids []uuid.UUID
-	for s := range strings.SplitSeq(list, ",") {
-		id, err := uuid.Parse(strings.TrimSpace(s))
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
 }
 
 func databaseURL(env *config.Env) string {

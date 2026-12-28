@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/audit"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
@@ -72,8 +73,15 @@ func (s *Service) Decide(ctx context.Context, id string, v Verdict) (Review, err
 		if err != nil {
 			return err
 		}
-		return q.InsertVerdict(ctx, transferdb.InsertVerdictParams{
+		err = q.InsertVerdict(ctx, transferdb.InsertVerdictParams{
 			TransferID: t.ID, Decision: decision, DecidedBy: &v.Reviewer, Note: v.Note,
+		})
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Actor: audit.User(v.Reviewer), Action: "transfer." + decision, Target: "transfer:" + t.ID.String(),
+			Details: map[string]any{"amount": t.Amount, "currency": t.Currency, "note": v.Note},
 		})
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

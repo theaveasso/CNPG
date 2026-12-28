@@ -2,10 +2,10 @@ package main
 
 import (
 	"log/slog"
-	"net/url"
 	"strings"
 	"time"
 
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 )
@@ -26,9 +26,11 @@ type Config struct {
 	IPLimit         int
 	UserLimit       int
 	Origins         []string
-	AuthURL         *url.URL
-	WebhookURL      *url.URL
-	WalletURL       *url.URL
+	AuthAddr        string // host:port
+	WebhookAddr     string // host:port
+	WalletHTTPAddr  string // host:port
+	TLSDir          string
+	TrustedProxies  clientip.Proxies // may say who the client is
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -46,10 +48,15 @@ func loadConfig(env *config.Env) (Config, error) {
 		IPLimit:         env.Int("GATEWAY_IP_LIMIT", 20),
 		UserLimit:       env.Int("GATEWAY_USER_LIMIT", 120),
 		Origins:         strings.Split(env.String("GATEWAY_CORS_ORIGINS", "http://localhost:5173"), ","),
-		AuthURL:         config.Parse(env, "GATEWAY_AUTH_URL", &url.URL{Scheme: "http", Host: "localhost:8082"}, url.Parse),
-		WebhookURL:      config.Parse(env, "GATEWAY_WEBHOOK_URL", &url.URL{Scheme: "http", Host: "localhost:8085"}, url.Parse),
-		WalletURL:       config.Parse(env, "GATEWAY_WALLET_URL", &url.URL{Scheme: "http", Host: "localhost:8081"}, url.Parse),
+		AuthAddr:        env.String("GATEWAY_AUTH_ADDR", "localhost:9082"),
+		WebhookAddr:     env.String("GATEWAY_WEBHOOK_ADDR", "localhost:9085"),
+		WalletHTTPAddr:  env.String("GATEWAY_WALLET_HTTP_ADDR", "localhost:9091"),
+		TLSDir:          env.String("GATEWAY_TLS_DIR", "secrets/tls/gateway"),
+		TrustedProxies:  config.Parse(env, "GATEWAY_TRUSTED_PROXIES", nil, clientip.ParseProxies),
 	}
+	env.Retired("GATEWAY_AUTH_URL", "GATEWAY_AUTH_ADDR")
+	env.Retired("GATEWAY_WEBHOOK_URL", "GATEWAY_WEBHOOK_ADDR")
+	env.Retired("GATEWAY_WALLET_URL", "GATEWAY_WALLET_HTTP_ADDR")
 
 	format := "text"
 	if c.Env == "prod" {

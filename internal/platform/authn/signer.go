@@ -2,10 +2,7 @@ package authn
 
 import (
 	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -13,56 +10,54 @@ import (
 )
 
 type Signer struct {
-	key ed25519.PrivateKey
-	ttl time.Duration
+	keys func() keySet
+	ttl  time.Duration
 }
 
-func NewSigner(key ed25519.PrivateKey, ttl time.Duration) *Signer {
-	return &Signer{key: key, ttl: ttl}
+func NewSigner(private ed25519.PrivateKey, ttl time.Duration) *Signer {
+	keys := keySet{{private: private, public: private.Public().(ed25519.PublicKey)}}
+	return &Signer{keys: func() keySet { return keys }, ttl: ttl}
+}
+
+// LoadSigner signs with the first key in the file. It notices when the file changes.
+func LoadSigner(path string, ttl time.Duration) (*Signer, error) {
+	keys, err := loadKeys(path, true)
+	if err != nil {
+		return nil, err
+	}
+	return &Signer{keys: keys, ttl: ttl}, nil
 }
 
 func (s *Signer) PublicKey() ed25519.PublicKey {
-	return s.key.Public().(ed25519.PublicKey)
+	return s.keys()[0].public
+}
+
+// Verifier accepts the tokens this signer made, also with the keys it had before.
+func (s *Signer) Verifier() *Verifier {
+	return newVerifier(s.keys)
 }
 
 func (s *Signer) TTL() time.Duration {
 	return s.ttl
 }
 
-func (s *Signer) Sign(userID uuid.UUID, now time.Time) (string, error) {
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.RegisteredClaims{
-		ID:        uuid.NewString(),
-		Issuer:    Issuer,
-		Audience:  jwt.ClaimStrings{Audience},
-		Subject:   userID.String(),
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(s.ttl)),
+func (s *Signer) Sign(userID uuid.UUID, now time.Time, roles ...string) (string, error) {
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, tokenClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        uuid.NewString(),
+			Issuer:    Issuer,
+			Audience:  jwt.ClaimStrings{Audience},
+			Subject:   userID.String(),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(s.ttl)),
+		},
+		Roles: roles,
 	})
-	token.Header["kid"] = KeyID(s.PublicKey())
-
-	signed, err := token.SignedString(s.key)
+	k := s.keys()[0]
+	token.Header["kid"] = KeyID(k.public)
+	signed, err := token.SignedString(k.private)
 	if err != nil {
 		return "", fmt.Errorf("sign access token: %w", err)
 	}
 	return signed, nil
-}
-
-func LoadPrivateKey(path string) (ed25519.PrivateKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("private key: %w", err)
-	}
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, fmt.Errorf("private key: %s is not a PEM file", path)
-	}
-	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("private key: parse %s: %w", path, err)
-	}
-	key, ok := parsed.(ed25519.PrivateKey)
-	if !ok {
-		return nil, fmt.Errorf("private key: %s is a %T, want ed25519", path, parsed)
-	}
-	return key, nil
 }

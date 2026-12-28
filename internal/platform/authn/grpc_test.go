@@ -27,7 +27,7 @@ func TestTrustService(t *testing.T) {
 	t.Parallel()
 	const hold, transfer = "/wallet.v1.WalletService/PlaceHold", "/wallet.v1.WalletService/Transfer"
 	users, service, stranger := newSigner(t), newSigner(t), newSigner(t)
-	verifier := NewVerifier(users.PublicKey()).TrustService(service.PublicKey(), hold)
+	verifier := NewVerifier(users.PublicKey()).TrustService(NewVerifier(service.PublicKey()), hold)
 	user := uuid.New()
 
 	tests := []struct {
@@ -75,7 +75,7 @@ func TestTrustService(t *testing.T) {
 func TestServiceTokenRefusedOverHTTP(t *testing.T) {
 	t.Parallel()
 	users, service := newSigner(t), newSigner(t)
-	verifier := NewVerifier(users.PublicKey()).TrustService(service.PublicKey(), "/wallet.v1.WalletService/PlaceHold")
+	verifier := NewVerifier(users.PublicKey()).TrustService(NewVerifier(service.PublicKey()), "/wallet.v1.WalletService/PlaceHold")
 	token, err := service.Sign(uuid.New(), time.Now())
 	if err != nil {
 		t.Fatalf("sign: %v", err)

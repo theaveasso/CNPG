@@ -1,6 +1,8 @@
 package transfer
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/audit"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 )
@@ -245,7 +248,7 @@ func TestReviewAPI(t *testing.T) {
 	svc, tr := newReview(t, w)
 	users := newSigner(t)
 	dana := uuid.New()
-	h := NewReviewHandler(svc, authn.NewVerifier(users.PublicKey()), []uuid.UUID{dana, tr.OwnerID}, slog.New(slog.DiscardHandler))
+	h := NewReviewHandler(svc, users.Verifier(), slog.New(slog.DiscardHandler))
 
 	path := "/internal/transfers/" + tr.ID.String()
 	tests := []struct {
@@ -262,6 +265,7 @@ func TestReviewAPI(t *testing.T) {
 		{"ordinary user lists", uuid.New(), "GET", "/internal/reviews", "", 403, "forbidden"},
 		{"ordinary user approves", uuid.New(), "POST", path + "/approve", `{"note":"mine"}`, 403, "forbidden"},
 		{"ordinary user rejects", uuid.New(), "POST", path + "/reject", `{"note":"mine"}`, 403, "forbidden"},
+		{"through the gateway", dana, "POST", path + "/approve", `{"note":"called Alice"}`, 403, "forbidden"},
 		{"reviewer approves their own", tr.OwnerID, "POST", path + "/approve", `{"note":"mine"}`, 403, "forbidden"},
 		{"reviewer lists", dana, "GET", "/internal/reviews?limit=100", "", 200, `"rule":"large_amount"`},
 		{"bad limit", dana, "GET", "/internal/reviews?limit=101", "", 422, "invalid_input"},
@@ -275,12 +279,21 @@ func TestReviewAPI(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
 			if tt.user != uuid.Nil {
-				token, err := users.Sign(tt.user, time.Now())
+				var roles []string
+				if tt.user == dana || tt.user == tr.OwnerID {
+					roles = []string{authn.RoleReviewer}
+				}
+				token, err := users.Sign(tt.user, time.Now(), roles...)
 				if err != nil {
 					t.Fatalf("sign: %v", err)
 				}
 				r.Header.Set("Authorization", "Bearer "+token)
 			}
+			peer := "ops"
+			if tt.name == "through the gateway" {
+				peer = "gateway"
+			}
+			r.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{{DNSNames: []string{peer}}}}}
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, r)
 			if rr.Code != tt.status || !strings.Contains(rr.Body.String(), tt.want) {
@@ -292,4 +305,17 @@ func TestReviewAPI(t *testing.T) {
 		})
 	}
 	w.want(t, 0, risky)
+
+	var got string
+	err := svc.pool.QueryRow(t.Context(), `SELECT string_agg(concat_ws(' ', actor, action, client, details), E'\n') FROM audit_log WHERE target = $1`,
+		"transfer:"+tr.ID.String()).Scan(&got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "user:" + dana.String() + ` transfer.approve 192.0.2.1 {"amount":100000,"currency":"USD","note":"called Alice"}`; got != want {
+		t.Errorf("audit log:\ngot  %s\nwant %s", got, want)
+	}
+	if _, err := audit.Verify(t.Context(), svc.pool, audit.Head{}); err != nil {
+		t.Error(err)
+	}
 }

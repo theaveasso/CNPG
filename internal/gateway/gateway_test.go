@@ -155,7 +155,7 @@ func TestRateLimitConcurrent(t *testing.T) {
 
 func TestRateLimitAllowsWhenRedisIsDown(t *testing.T) {
 	t.Parallel()
-	h := NewLimiter(newTestRedis(t, "redis://127.0.0.1:1"), 1, time.Minute).Middleware(clientIP)(ok)
+	h := NewLimiter(newTestRedis(t, "redis://127.0.0.1:1"), 1, time.Minute).Middleware(clientNetwork)(ok)
 	for range 2 {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))

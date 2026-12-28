@@ -28,12 +28,15 @@ x-app-env: &app-env
   LOG_FORMAT: json
   OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
 
-# The password isn't in the URLs, so it can contain any character.
 x-db-env: &db-env
   <<: *app-env
+  MIGRATE_ON_START: "false"
+
+# Only the migrations sign in as the owner of the tables. The password isn't in the URLs, so
+# it can contain any character.
+x-owner-env: &owner-env
   PGUSER: ${POSTGRES_USER}
   PGPASSWORD: ${POSTGRES_PASSWD:?POSTGRES_PASSWD is required}
-  MIGRATE_ON_START: "false"
 
 services:
   postgres:
@@ -121,25 +124,33 @@ services:
     <<: *app
     image: cnpg/auth
     build: {context: ., args: {SERVICE: auth, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/auth, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     environment: &auth-env
       <<: *db-env
-      AUTH_DATABASE_URL: postgres://postgres:5432/auth?sslmode=disable
+      AUTH_DATABASE_URL: postgres://auth_app:${AUTH_DB_PASSWD:-auth-app-secret}@postgres:5432/auth?sslmode=disable
+      AUTH_TLS_DIR: /run/tls
       AUTH_PRIVATE_KEY_FILE: /run/secrets/auth_private_key
+      AUTH_LOGIN_ACCOUNT_FAILURES: ${AUTH_LOGIN_ACCOUNT_FAILURES:-}
+      AUTH_LOGIN_ADDRESS_FAILURES: ${AUTH_LOGIN_ADDRESS_FAILURES:-}
     secrets: [auth_private_key]
     depends_on:
       auth-migrate: {condition: service_completed_successfully}
   auth-migrate:
     <<: *migrate
     image: cnpg/auth
-    environment: *auth-env
+    environment:
+      <<: [*auth-env, *owner-env]
+      AUTH_OWNER_DATABASE_URL: postgres://postgres:5432/auth?sslmode=disable
 
   wallet:
     <<: *app
     image: cnpg/wallet
     build: {context: ., args: {SERVICE: wallet, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/wallet, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     environment: &wallet-env
       <<: *db-env
-      WALLET_DATABASE_URL: postgres://postgres:5432/wallet?sslmode=disable
+      WALLET_DATABASE_URL: postgres://wallet_app:${WALLET_DB_PASSWD:-wallet-app-secret}@postgres:5432/wallet?sslmode=disable
+      WALLET_TLS_DIR: /run/tls
       WALLET_REDIS_URL: redis://redis:6379
       WALLET_NATS_URL: nats://nats:4222
       WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
@@ -161,19 +172,22 @@ services:
   wallet-migrate:
     <<: *migrate
     image: cnpg/wallet
-    environment: *wallet-env
+    environment:
+      <<: [*wallet-env, *owner-env]
+      WALLET_OWNER_DATABASE_URL: postgres://postgres:5432/wallet?sslmode=disable
 
   transfer:
     <<: *app
     image: cnpg/transfer
     build: {context: ., args: {SERVICE: transfer, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/transfer, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     environment: &transfer-env
       <<: *db-env
-      TRANSFER_DATABASE_URL: postgres://postgres:5432/transfer?sslmode=disable
+      TRANSFER_DATABASE_URL: postgres://transfer_app:${TRANSFER_DB_PASSWD:-transfer-app-secret}@postgres:5432/transfer?sslmode=disable
+      TRANSFER_TLS_DIR: /run/tls
       TRANSFER_WALLET_ADDR: dns:///wallet:9081
       TRANSFER_NATS_URL: nats://nats:4222
       TRANSFER_REDIS_URL: redis://redis:6379/0
-      TRANSFER_REVIEWERS: ${TRANSFER_REVIEWERS:-}
       TRANSFER_RISK_MAX_COUNT: ${TRANSFER_RISK_MAX_COUNT:-}
       TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       TRANSFER_PRIVATE_KEY_FILE: /run/secrets/transfer_private_key
@@ -186,33 +200,41 @@ services:
   transfer-migrate:
     <<: *migrate
     image: cnpg/transfer
-    environment: *transfer-env
+    environment:
+      <<: [*transfer-env, *owner-env]
+      TRANSFER_OWNER_DATABASE_URL: postgres://postgres:5432/transfer?sslmode=disable
 
   notification:
     <<: *app
     image: cnpg/notification
     build: {context: ., args: {SERVICE: notification, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/notification, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     environment: &notification-env
       <<: *db-env
-      NOTIFICATION_DATABASE_URL: postgres://postgres:5432/notification?sslmode=disable
+      NOTIFICATION_DATABASE_URL: postgres://notification_app:${NOTIFICATION_DB_PASSWD:-notification-app-secret}@postgres:5432/notification?sslmode=disable
+      NOTIFICATION_TLS_DIR: /run/tls
       NOTIFICATION_NATS_URL: nats://nats:4222
       NOTIFICATION_SMTP_ADDR: mailpit:1025
-      NOTIFICATION_AUTH_URL: http://auth:8082
+      NOTIFICATION_AUTH_ADDR: auth:9082
     depends_on:
       notification-migrate: {condition: service_completed_successfully}
       nats: {condition: service_healthy}
   notification-migrate:
     <<: *migrate
     image: cnpg/notification
-    environment: *notification-env
+    environment:
+      <<: [*notification-env, *owner-env]
+      NOTIFICATION_OWNER_DATABASE_URL: postgres://postgres:5432/notification?sslmode=disable
 
   webhook:
     <<: *app
     image: cnpg/webhook
     build: {context: ., args: {SERVICE: webhook, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/webhook, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     environment: &webhook-env
       <<: *db-env
-      WEBHOOK_DATABASE_URL: postgres://postgres:5432/webhook?sslmode=disable
+      WEBHOOK_DATABASE_URL: postgres://webhook_app:${WEBHOOK_DB_PASSWD:-webhook-app-secret}@postgres:5432/webhook?sslmode=disable
+      WEBHOOK_TLS_DIR: /run/tls
       WEBHOOK_NATS_URL: nats://nats:4222
       WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
@@ -226,24 +248,29 @@ services:
   webhook-migrate:
     <<: *migrate
     image: cnpg/webhook
-    environment: *webhook-env
+    environment:
+      <<: [*webhook-env, *owner-env]
+      WEBHOOK_OWNER_DATABASE_URL: postgres://postgres:5432/webhook?sslmode=disable
 
   gateway:
     <<: *app
     image: cnpg/gateway
     build: {context: ., args: {SERVICE: gateway, VERSION: "${VERSION:-dev}"}}
+    volumes: [{type: bind, source: ./secrets/tls/gateway, target: /run/tls, read_only: true, bind: {create_host_path: false}}]
     ports:
       - "127.0.0.1:${APP_GATEWAY_PORT:-8090}:8080"
     environment:
       <<: *app-env
       GATEWAY_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
-      GATEWAY_AUTH_URL: http://auth:8082
-      GATEWAY_WEBHOOK_URL: http://webhook:8085
+      GATEWAY_AUTH_ADDR: auth:9082
+      GATEWAY_WEBHOOK_ADDR: webhook:9085
       GATEWAY_WALLET_ADDR: dns:///wallet:9081
-      GATEWAY_WALLET_URL: http://wallet:8081
+      GATEWAY_WALLET_HTTP_ADDR: wallet:9091
       GATEWAY_TRANSFER_ADDR: dns:///transfer:9083
       GATEWAY_REDIS_URL: redis://redis:6379/0
       GATEWAY_IP_LIMIT: ${GATEWAY_IP_LIMIT:-20}
+      GATEWAY_TRUSTED_PROXIES: ${GATEWAY_TRUSTED_PROXIES:-}
+      GATEWAY_TLS_DIR: /run/tls
     secrets: [auth_public_key]
     depends_on:
       auth: {condition: service_healthy}

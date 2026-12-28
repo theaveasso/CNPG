@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,6 +12,7 @@ import (
 
 type Options struct {
 	URL        string
+	OwnerURL   string // who runs the migrations, or empty if it is the same user
 	MaxConns   int
 	Migrations fs.FS
 	Migrate    bool // apply the migrations first, instead of only checking they were
@@ -19,7 +21,7 @@ type Options struct {
 // Open returns a pool on a database that has every migration this build needs.
 func Open(ctx context.Context, o Options) (*pgxpool.Pool, error) {
 	if o.Migrate {
-		if _, err := Migrate(ctx, o.URL, o.Migrations); err != nil {
+		if _, err := MigrateAs(ctx, o.OwnerURL, o.URL, o.Migrations); err != nil {
 			return nil, err
 		}
 	}
@@ -31,6 +33,7 @@ func Open(ctx context.Context, o Options) (*pgxpool.Pool, error) {
 		pool.Close()
 		return nil, err
 	}
+	warnIfTooPowerful(ctx, pool)
 	return pool, nil
 }
 
@@ -63,4 +66,14 @@ func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("postgres: ping: %w", err)
 	}
 	return pool, nil
+}
+
+// warnIfTooPowerful is for an .env from before the services had roles of their own.
+func warnIfTooPowerful(ctx context.Context, pool *pgxpool.Pool) {
+	var user string
+	var super bool
+	err := pool.QueryRow(ctx, "SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&user, &super)
+	if err == nil && super {
+		slog.Warn("this service signs in to Postgres as a superuser: use its own role, as in .env.example", "user", user)
+	}
 }

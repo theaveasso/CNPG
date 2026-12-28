@@ -26,6 +26,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/wallet"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -44,7 +45,7 @@ func testPool(t *testing.T, url string) *pgxpool.Pool {
 
 func serveRPC(t *testing.T, verifier *authn.Verifier, register func(*grpc.Server)) grpc.DialOption {
 	t.Helper()
-	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), verifier.UnaryInterceptor())
+	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), nil, verifier.UnaryInterceptor())
 	register(srv)
 	lis := bufconn.Listen(1 << 20)
 	go srv.Serve(lis)
@@ -78,7 +79,7 @@ func newServices(t *testing.T) services {
 		t.Fatalf("generate key: %v", err)
 	}
 	service := authn.NewSigner(serviceKey, time.Minute)
-	walletVerifier := verifier.TrustService(service.PublicKey(),
+	walletVerifier := verifier.TrustService(authn.NewVerifier(service.PublicKey()),
 		walletv1.WalletService_PlaceHold_FullMethodName,
 		walletv1.WalletService_CaptureHold_FullMethodName,
 		walletv1.WalletService_ReleaseHold_FullMethodName,
@@ -87,7 +88,7 @@ func newServices(t *testing.T) services {
 	walletDial := serveRPC(t, walletVerifier, func(s *grpc.Server) {
 		walletv1.RegisterWalletServiceServer(s, wallet.NewGRPCServer(wallets, nil))
 	})
-	walletClient, err := walletclient.New("passthrough:///wallet", 5*time.Second, walletDial)
+	walletClient, err := walletclient.New("passthrough:///wallet", insecure.NewCredentials(), 5*time.Second, walletDial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,14 +98,14 @@ func newServices(t *testing.T) services {
 			Redis: newTestRedis(t, redisURL), Limits: risk.DefaultLimits(), Rates: risk.DefaultRates(), ReviewTimeout: time.Hour,
 		})))
 	})
-	transferClient, err := transferclient.New("passthrough:///transfer", 10*time.Second, transferDial)
+	transferClient, err := transferclient.New("passthrough:///transfer", insecure.NewCredentials(), 10*time.Second, transferDial)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { transferClient.Close() })
 
 	h := New(Config{
-		AuthURL:   &url.URL{Scheme: "http", Host: "auth.invalid"},
+		Auth:      Upstream{&url.URL{Scheme: "http", Host: "auth.invalid"}, http.DefaultTransport},
 		Wallet:    walletClient,
 		Transfer:  transferClient,
 		Verifier:  verifier,

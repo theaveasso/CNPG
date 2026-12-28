@@ -3,6 +3,7 @@ package wallet
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,11 @@ func TestImportSettlement(t *testing.T) {
 	}
 	if files, lines := countRows(t, pool, "settlement_files"), countRows(t, pool, "settlement_lines"); files != 1 || lines != 7 {
 		t.Errorf("%d files and %d lines saved, want 1 and 7", files, lines)
+	}
+	var recorded string
+	err := pool.QueryRow(t.Context(), `SELECT string_agg(concat_ws(' ', action, target, details->>'lines', details->>'problems'), ', ') FROM audit_log`).Scan(&recorded)
+	if want := "settlement.imported settlement:2026-03-01 7 " + strconv.Itoa(len(want)); err != nil || recorded != want {
+		t.Errorf("audit log: %q, %v; want one record, %q", recorded, err, want)
 	}
 
 	r, err := store.Reconcile(t.Context())

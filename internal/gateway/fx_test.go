@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/wallet"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestConvertThroughServices(t *testing.T) {
@@ -34,7 +36,7 @@ func TestConvertThroughServices(t *testing.T) {
 		Charges:  fx.Charges{SpreadBps: 25, FeeBps: 50},
 		QuoteTTL: time.Minute,
 	})
-	client, err := walletclient.New("passthrough:///wallet", 5*time.Second, serveRPC(t, verifier, func(s *grpc.Server) {
+	client, err := walletclient.New("passthrough:///wallet", insecure.NewCredentials(), 5*time.Second, serveRPC(t, verifier, func(s *grpc.Server) {
 		walletv1.RegisterWalletServiceServer(s, wallet.NewGRPCServer(wallets, idempotency.NewStore(pool, nil)))
 	}))
 	if err != nil {
@@ -42,7 +44,7 @@ func TestConvertThroughServices(t *testing.T) {
 	}
 	t.Cleanup(func() { client.Close() })
 	h := New(Config{
-		AuthURL:   &url.URL{Scheme: "http", Host: "auth.invalid"},
+		Auth:      Upstream{&url.URL{Scheme: "http", Host: "auth.invalid"}, http.DefaultTransport},
 		Wallet:    client,
 		Verifier:  verifier,
 		Redis:     newTestRedis(t, redisURL),

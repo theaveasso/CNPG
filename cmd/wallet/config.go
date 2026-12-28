@@ -5,19 +5,23 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 )
 
 type Config struct {
 	Env             string
-	HTTPAddr        string
+	HTTPAddr        string // metrics and probes
+	InternalAddr    string // statements, for the gateway
+	TLSDir          string
 	GRPCAddr        string
 	ShutdownTimeout time.Duration
 	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
+	OwnerURL        string // who runs the migrations
 	DBMaxConns      int
 	MigrateOnStart  bool
 	RedisUrl        string
@@ -43,10 +47,13 @@ func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		HTTPAddr:        probeAddr(env),
+		InternalAddr:    env.String("WALLET_INTERNAL_ADDR", ":9091"),
+		TLSDir:          env.String("WALLET_TLS_DIR", "secrets/tls/wallet"),
 		GRPCAddr:        env.String("WALLET_GRPC_ADDR", ":9081"),
 		ShutdownTimeout: env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second),
 		DrainDelay:      env.Duration("WALLET_DRAIN_DELAY", 0),
 		DBUrl:           databaseURL(env),
+		OwnerURL:        cli.OwnerURL(env, "wallet"),
 		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
 		RedisUrl:        env.Required("WALLET_REDIS_URL"),
 		NatsUrl:         env.Required("WALLET_NATS_URL"),

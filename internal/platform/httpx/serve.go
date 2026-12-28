@@ -6,9 +6,16 @@ import (
 	"time"
 )
 
+// Serve speaks TLS if srv has a TLSConfig.
 func Serve(ctx context.Context, srv *http.Server, timeout time.Duration) error {
 	failed := make(chan error, 1)
-	go func() { failed <- srv.ListenAndServe() }()
+	go func() {
+		if srv.TLSConfig != nil {
+			failed <- srv.ListenAndServeTLS("", "")
+			return
+		}
+		failed <- srv.ListenAndServe()
+	}()
 
 	select {
 	case err := <-failed:

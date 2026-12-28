@@ -10,24 +10,27 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
-const requestIDKey = "x-request-id"
+const (
+	requestIDKey     = "x-request-id"
+	maxConnectionAge = 10 * time.Minute
+)
 
-func NewServer(logger *slog.Logger, interceptors ...grpc.UnaryServerInterceptor) *grpc.Server {
-	chain := append([]grpc.UnaryServerInterceptor{
-		RequestID,
-		Measure,
-		Log(logger),
-		Recover(logger),
-		Errors,
-	}, interceptors...)
-	return grpc.NewServer(
+// NewServer runs the interceptors in opts first, and then the others.
+func NewServer(logger *slog.Logger, opts []grpc.ServerOption, interceptors ...grpc.UnaryServerInterceptor) *grpc.Server {
+	all := []grpc.ServerOption{
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
-		grpc.ChainUnaryInterceptor(chain...),
-	)
+		// Clients connect again now and then, so they find new copies of a service, and both
+		// sides show the certificates they have now.
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: time.Minute}),
+		grpc.ChainUnaryInterceptor(RequestID, Measure, Log(logger), Recover(logger), Errors),
+	}
+	all = append(all, opts...)
+	return grpc.NewServer(append(all, grpc.ChainUnaryInterceptor(interceptors...))...)
 }
 
 func RequestID(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

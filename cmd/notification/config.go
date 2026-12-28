@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 )
@@ -16,11 +17,13 @@ type Config struct {
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
+	OwnerURL        string // who runs the migrations
 	DBMaxConns      int
 	MigrateOnStart  bool
 	NatsUrl         string
 	SMTPAddr        string
-	AuthURL         string
+	AuthAddr        string // host:port of the auth service
+	TLSDir          string
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -31,11 +34,14 @@ func loadConfig(env *config.Env) (Config, error) {
 		DrainDelay:      env.Duration("NOTIFICATION_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DBUrl:           databaseURL(env),
+		OwnerURL:        cli.OwnerURL(env, "notification"),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		NatsUrl:         env.Required("NOTIFICATION_NATS_URL"),
 		SMTPAddr:        env.Required("NOTIFICATION_SMTP_ADDR"),
-		AuthURL:         env.Required("NOTIFICATION_AUTH_URL"),
+		AuthAddr:        env.String("NOTIFICATION_AUTH_ADDR", "localhost:9082"),
+		TLSDir:          env.String("NOTIFICATION_TLS_DIR", "secrets/tls/notification"),
 	}
+	env.Retired("NOTIFICATION_AUTH_URL", "NOTIFICATION_AUTH_ADDR")
 
 	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
 

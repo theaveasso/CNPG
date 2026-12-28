@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/fx"
+	"github.com/theaveasso/cnpg/internal/platform/audit"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/jobs"
@@ -120,7 +121,7 @@ func importSettlement(ctx context.Context, w io.Writer, store *wallet.Store, pat
 		return err
 	}
 	defer f.Close()
-	s, err := store.ImportSettlement(ctx, f, filepath.Base(path), day)
+	s, err := store.ImportSettlement(audit.AsOperator(ctx), f, filepath.Base(path), day)
 	if err != nil {
 		return err
 	}

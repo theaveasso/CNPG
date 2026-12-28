@@ -45,13 +45,13 @@ func serveFiles(t *testing.T, walletAPI http.Handler) (get func(user uuid.UUID, 
 	}
 	upstream := serve(httpx.Chain(verifier.Require(walletAPI), httpx.Observe(), httpx.AccessLog(quiet), httpx.Recover(quiet)), 0)
 	gateway := serve(New(Config{
-		AuthURL:   upstream,
-		WalletURL: upstream,
-		Verifier:  verifier,
-		Redis:     newTestRedis(t, redisURL),
-		IPLimit:   100,
-		UserLimit: 100,
-		Logger:    quiet,
+		Auth:       Upstream{upstream, http.DefaultTransport},
+		WalletHTTP: Upstream{upstream, http.DefaultTransport},
+		Verifier:   verifier,
+		Redis:      newTestRedis(t, redisURL),
+		IPLimit:    100,
+		UserLimit:  100,
+		Logger:     quiet,
 	}), 500*time.Millisecond)
 
 	return func(user uuid.UUID, path string) (*http.Response, string, error) {

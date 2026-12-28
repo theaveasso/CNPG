@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/webhook"
@@ -14,12 +15,15 @@ import (
 
 type Config struct {
 	Env             string
-	HTTPAddr        string
+	HTTPAddr        string // metrics and probes
+	InternalAddr    string // the API, for the gateway
+	TLSDir          string
 	ShutdownTimeout time.Duration
 	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
 	LogFormat       string
 	DBUrl           string
+	OwnerURL        string // who runs the migrations
 	DBMaxConns      int
 	MigrateOnStart  bool
 	NatsUrl         string
@@ -36,10 +40,13 @@ func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		HTTPAddr:        probeAddr(env),
+		InternalAddr:    env.String("WEBHOOK_INTERNAL_ADDR", ":9085"),
+		TLSDir:          env.String("WEBHOOK_TLS_DIR", "secrets/tls/webhook"),
 		ShutdownTimeout: env.Duration("WEBHOOK_SHUTDOWN_TIMEOUT", 15*time.Second),
 		DrainDelay:      env.Duration("WEBHOOK_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DBUrl:           databaseURL(env),
+		OwnerURL:        cli.OwnerURL(env, "webhook"),
 		DBMaxConns:      env.Int("WEBHOOK_DB_MAX_CONNS", 10),
 		NatsUrl:         env.String("WEBHOOK_NATS_URL", "nats://localhost:4222"),
 		PublicKeyFile:   env.String("WEBHOOK_AUTH_PUBLIC_KEY_FILE", "secrets/auth_ed25519.pub.pem"),

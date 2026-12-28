@@ -1,14 +1,18 @@
+// Command keygen makes the keys our services sign and encrypt with. It keeps the ones that
+// are there. With -rotate it replaces the signing keys, while the services run.
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
 	"encoding/base64"
-	"encoding/pem"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
+
+	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/reload"
 )
 
 const dir = "secrets"
@@ -16,26 +20,47 @@ const dir = "secrets"
 var services = []string{"auth", "transfer"}
 
 func main() {
-	for _, service := range services {
-		if err := generate(service); err != nil {
-			fmt.Fprintln(os.Stderr, "keygen:", err)
-			os.Exit(1)
-		}
-	}
-	if err := generateSecret("webhook.key"); err != nil {
+	rotate := flag.Bool("rotate", false, "replace the signing keys. Tokens from the old ones work until they expire")
+	revoke := flag.Bool("revoke", false, "with -rotate: refuse tokens from the old keys at once. Everyone needs a new token")
+	wait := flag.Duration("wait", 2*reload.Interval, "with -rotate: how long running services get to read a new key, before anyone signs with it")
+	flag.Parse()
+
+	if err := run(*rotate, *revoke, *wait); err != nil {
 		fmt.Fprintln(os.Stderr, "keygen:", err)
 		os.Exit(1)
 	}
 }
 
-// generateSecret writes 32 random bytes in base64, like openssl rand -base64 32.
-func generateSecret(name string) error {
-	path := filepath.Join(dir, name)
-	if _, err := os.Stat(path); err == nil {
-		fmt.Println("kept", path)
-		return nil
-	}
+func run(rotate, revoke bool, wait time.Duration) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for _, service := range services {
+		private, public := filepath.Join(dir, service+"_ed25519.pem"), filepath.Join(dir, service+"_ed25519.pub.pem")
+		switch exists, err := fileExists(private); {
+		case err != nil:
+			return err
+		case !exists:
+			if err := authn.CreateKeys(private, public); err != nil {
+				return err
+			}
+			fmt.Println("wrote", private)
+		case rotate:
+			if err := authn.RotateKeys(private, public, wait, revoke); err != nil {
+				return err
+			}
+			fmt.Println("replaced the key in", private)
+		default:
+			fmt.Println("kept", private)
+		}
+	}
+	return generateSecret(filepath.Join(dir, "webhook.key"))
+}
+
+// generateSecret writes 32 random bytes in base64, like openssl rand -base64 32.
+func generateSecret(path string) error {
+	if exists, err := fileExists(path); exists || err != nil {
+		fmt.Println("kept", path)
 		return err
 	}
 	key := make([]byte, 32)
@@ -47,45 +72,10 @@ func generateSecret(name string) error {
 	return nil
 }
 
-func generate(service string) error {
-	privateFile, publicFile := service+"_ed25519.pem", service+"_ed25519.pub.pem"
-	if _, err := os.Stat(filepath.Join(dir, privateFile)); err == nil {
-		fmt.Println("kept", filepath.Join(dir, privateFile))
-		return nil
+func fileExists(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return err
-	}
-	privateDER, err := x509.MarshalPKCS8PrivateKey(private)
-	if err != nil {
-		return err
-	}
-	publicDER, err := x509.MarshalPKIXPublicKey(public)
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := writePEM(privateFile, "PRIVATE KEY", privateDER, 0o600); err != nil {
-		return err
-	}
-	return writePEM(publicFile, "PUBLIC KEY", publicDER, 0o644)
-}
-
-func writePEM(name, blockType string, der []byte, perm os.FileMode) error {
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-	if err != nil {
-		return err
-	}
-	if err := pem.Encode(f, &pem.Block{Type: blockType, Bytes: der}); err != nil {
-		f.Close()
-		return err
-	}
-	fmt.Println("wrote", path)
-	return f.Close()
+	return err == nil, err
 }

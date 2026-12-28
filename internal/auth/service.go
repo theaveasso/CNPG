@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 )
 
 const (
@@ -61,7 +62,17 @@ func (s *Service) Register(ctx context.Context, email, password string) (User, e
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (Tokens, error) {
-	userID, hash, err := s.store.GetCredentials(ctx, strings.TrimSpace(email))
+	email = strings.TrimSpace(email)
+	try, err := s.store.startAttempt(ctx, email, clientip.From(ctx))
+	if blocked, ok := errors.AsType[*BlockedError](err); ok {
+		logins.WithLabelValues(loginBlocked).Inc()
+		return Tokens{}, blocked
+	}
+	if err != nil {
+		return Tokens{}, fmt.Errorf("login: %w", err)
+	}
+
+	user, hash, err := s.store.GetCredentials(ctx, email)
 	found := !errors.Is(err, ErrUserNotFound)
 	if err != nil && found {
 		return Tokens{}, fmt.Errorf("login: %w", err)
@@ -75,26 +86,35 @@ func (s *Service) Login(ctx context.Context, email, password string) (Tokens, er
 		return Tokens{}, fmt.Errorf("login: %w", err)
 	}
 	if !found || !match {
+		known := &user
+		if !found {
+			known = nil
+		}
+		if err := s.store.attemptFailed(ctx, try, known); err != nil {
+			return Tokens{}, fmt.Errorf("login: %w", err)
+		}
+		logins.WithLabelValues(loginFailed).Inc()
 		return Tokens{}, ErrInvalidCredentials
 	}
 
 	now, refresh := time.Now(), newRefreshToken()
-	if err := s.store.StartSession(ctx, userID, hashRefreshToken(refresh), now.Add(s.refreshTTL)); err != nil {
+	if err := s.store.StartSession(ctx, try, user.ID, hashRefreshToken(refresh), now.Add(s.refreshTTL)); err != nil {
 		return Tokens{}, fmt.Errorf("login: %w", err)
 	}
-	return s.tokens(userID, refresh, now)
+	logins.WithLabelValues(loginSucceeded).Inc()
+	return s.tokens(user, refresh, now)
 }
 
 func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 	now, refresh := time.Now(), newRefreshToken()
-	userID, err := s.store.RotateSession(ctx, hashRefreshToken(token), hashRefreshToken(refresh), now.Add(s.refreshTTL))
+	user, err := s.store.RotateSession(ctx, hashRefreshToken(token), hashRefreshToken(refresh), now.Add(s.refreshTTL))
 	if errors.Is(err, ErrInvalidRefreshToken) {
 		return Tokens{}, ErrInvalidRefreshToken
 	}
 	if err != nil {
 		return Tokens{}, fmt.Errorf("refresh: %w", err)
 	}
-	return s.tokens(userID, refresh, now)
+	return s.tokens(user, refresh, now)
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {
@@ -105,8 +125,8 @@ func (s *Service) User(ctx context.Context, id uuid.UUID) (User, error) {
 	return s.store.GetUser(ctx, id)
 }
 
-func (s *Service) tokens(userID uuid.UUID, refresh string, now time.Time) (Tokens, error) {
-	access, err := s.signer.Sign(userID, now)
+func (s *Service) tokens(user User, refresh string, now time.Time) (Tokens, error) {
+	access, err := s.signer.Sign(user.ID, now, user.Roles...)
 	if err != nil {
 		return Tokens{}, err
 	}

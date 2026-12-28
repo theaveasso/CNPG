@@ -26,13 +26,18 @@ migrate-new:
 	$(if $(name),,$(error usage: make migrate-new name=add_something))
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
-.PHONY: generate lint
+.PHONY: generate lint vulncheck
 
 lint:
 	gofmt -d cmd db internal
 	go vet ./...
 	go tool staticcheck ./...
 	buf lint
+
+# Known vulnerabilities in code we really call, ours or a dependency's.
+vulncheck:
+	go mod verify
+	go tool govulncheck ./...
 
 generate:
 	@sqlc generate
@@ -109,7 +114,7 @@ compose-up: keys
 compose-down:
 	docker compose --profile app rm --stop --force $(APP) $(patsubst %,%-migrate,$(filter-out gateway,$(APP)))
 
-.PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification run-webhook run-webhook-receiver dead-letters replay-dead-letters keys run-eventlog
+.PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification run-webhook run-webhook-receiver dead-letters replay-dead-letters keys certs rotate-keys run-eventlog
 
 -include .env
 export
@@ -120,6 +125,8 @@ run-%: export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4318
 # Every service in one terminal. Ctrl+C stops them all.
 run-all:
 	@"$(MAKE)" -j6 run-auth run-wallet run-transfer run-notification run-webhook run-gateway
+
+run-auth run-wallet run-transfer run-notification run-webhook run-gateway: secrets/webhook.key secrets/tls/ops/cert.pem
 
 run-gateway:
 	go run ./cmd/gateway
@@ -135,11 +142,14 @@ run-notification:
 
 # An older .env has no database for it, so it uses the notification service's server and login.
 run-webhook: export WEBHOOK_DATABASE_URL ?= $(subst /notification,/webhook,$(NOTIFICATION_DATABASE_URL))
-run-webhook: secrets/webhook.key
+run-webhook:
 	go run ./cmd/webhook
 
 secrets/webhook.key:
 	go run ./cmd/keygen
+
+secrets/tls/ops/cert.pem:
+	go run ./cmd/devca
 
 # A server that checks your webhooks: make run-webhook-receiver WEBHOOK_SECRET=whsec_...
 # FLAGS="-answer 503" plays a broken one, and FLAGS="-delay 30s" a dead one.
@@ -187,5 +197,31 @@ import-settlement:
 trial-balance:
 	@go run ./cmd/wallet -trial-balance $(if $(DAY),-day $(DAY))
 
+.PHONY: grant-role revoke-role audit-log verify-audit
+
+# Signing in again, or the next refresh, puts the role in the user's token.
+grant-role revoke-role:
+	$(if $(and $(ROLE),$(EMAIL)),,$(error usage: make $@ ROLE=reviewer EMAIL=dana@example.com))
+	@go run ./cmd/auth -$@ $(ROLE) -email $(EMAIL)
+
+# The last 20 records of one service: auth, wallet or transfer.
+audit-log:
+	@docker compose exec -T postgres psql -U cnpg -d $(SERVICE) -c "SELECT seq, at, actor, action, target, details, client FROM audit_log ORDER BY seq DESC LIMIT 20"
+
+# Finds the first record someone changed. HEAD is what an earlier check printed.
+verify-audit:
+	@go run ./cmd/$(SERVICE) -verify-audit $(if $(HEAD),-audit-head $(HEAD))
+
+# Every key and certificate. It keeps the ones that are there.
 keys:
 	go run ./cmd/keygen
+	go run ./cmd/devca
+
+# New certificates, also while the services run.
+certs:
+	go run ./cmd/devca -renew
+
+# New signing keys, also while the services run. FLAGS=-revoke refuses every token from the
+# old ones at once.
+rotate-keys:
+	go run ./cmd/keygen -rotate $(FLAGS)

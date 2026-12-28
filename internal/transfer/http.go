@@ -2,16 +2,15 @@ package transfer
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 )
 
 type (
@@ -44,35 +43,23 @@ type (
 )
 
 type reviewHandler struct {
-	svc       *Service
-	reviewers []uuid.UUID
+	svc *Service
 }
 
-// NewReviewHandler serves the review API. It belongs on a port the gateway never forwards to, and
-// still asks every caller for the access token of a user in reviewers.
-func NewReviewHandler(svc *Service, verifier *authn.Verifier, reviewers []uuid.UUID, logger *slog.Logger) http.Handler {
-	h := &reviewHandler{svc: svc, reviewers: reviewers}
+// NewReviewHandler serves the review API, for staff. The gateway never forwards to it. Whoever
+// calls it needs our ops certificate, and the access token of a user who is a reviewer.
+func NewReviewHandler(svc *Service, verifier *authn.Verifier, logger *slog.Logger) http.Handler {
+	h := &reviewHandler{svc: svc}
 	mux := http.NewServeMux()
 	reviewer := func(fn httpx.HandlerFunc) http.Handler {
-		return verifier.Require(h.onlyReviewers(fn))
+		return mtls.Allow("ops")(verifier.Require(authn.RequireRole(authn.RoleReviewer)(fn)))
 	}
 	mux.Handle("GET /internal/reviews", reviewer(h.list))
 	mux.Handle("GET /internal/transfers/{id}", reviewer(h.get))
 	mux.Handle("POST /internal/transfers/{id}/approve", reviewer(h.decide(true)))
 	mux.Handle("POST /internal/transfers/{id}/reject", reviewer(h.decide(false)))
 	mux.HandleFunc("/", httpx.NotFound)
-	return httpx.Chain(httpx.Routes(mux), httpx.Observe(), httpx.RequestID, httpx.AccessLog(logger), httpx.Recover(logger))
-}
-
-func (h *reviewHandler) onlyReviewers(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, ok := authn.UserID(r.Context())
-		if !ok || !slices.Contains(h.reviewers, user) {
-			httpx.Error(w, r, fmt.Errorf("%w: only a reviewer can do this", apperr.ErrForbidden))
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return httpx.Standard(mux, logger, clientip.Direct)
 }
 
 func (h *reviewHandler) list(w http.ResponseWriter, r *http.Request) error {

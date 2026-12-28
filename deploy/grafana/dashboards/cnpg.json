@@ -56,8 +56,18 @@
      "targets": [{"legendFormat": "{{method}}", "expr":
       "histogram_quantile(0.99, sum by (le, method) (rate(rpc_duration_seconds_bucket[1m])))"}]},
     {"title": "Risk decisions, last 5 minutes", "type": "timeseries",
-     "gridPos": {"x": 0, "y": 25, "w": 24, "h": 8},
+     "gridPos": {"x": 0, "y": 33, "w": 8, "h": 8},
      "targets": [{"legendFormat": "{{decision}}", "expr":
-      "sum by (decision) (increase(risk_decisions_total[5m]))"}]}
+      "sum by (decision) (increase(risk_decisions_total[5m]))"}]},
+    {"title": "Sign-ins, last 5 minutes", "type": "timeseries",
+     "gridPos": {"x": 8, "y": 33, "w": 8, "h": 8},
+     "targets": [{"legendFormat": "{{result}}", "expr":
+      "sum by (result) (increase(auth_logins_total[5m]))"}]},
+    {"title": "Certificates expire in", "type": "stat",
+     "gridPos": {"x": 16, "y": 33, "w": 8, "h": 8},
+     "fieldConfig": {"defaults": {"unit": "s", "thresholds": {"mode": "absolute",
+      "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1209600}]}}},
+     "targets": [{"legendFormat": "{{service}}", "expr":
+      "min by (service) (tls_certificate_expiry_timestamp_seconds) - time()", "instant": true}]}
   ]
 }

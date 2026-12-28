@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/notification"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
@@ -20,6 +19,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
@@ -74,6 +74,7 @@ func run(replay bool) error {
 
 	pool, err := postgres.Open(ctx, postgres.Options{
 		URL:        cfg.DBUrl,
+		OwnerURL:   cfg.OwnerURL,
 		MaxConns:   cfg.DBMaxConns,
 		Migrations: db.Migrations("notification"),
 		Migrate:    cfg.MigrateOnStart,
@@ -83,11 +84,17 @@ func run(replay bool) error {
 	}
 	defer pool.Close()
 
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+
 	notifier := notification.NewNotifier(
 		notification.NewStore(pool),
-		notification.NewCachedUsers(notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{
+		notification.NewCachedUsers(notification.AuthUsers{BaseURL: "https://" + cfg.AuthAddr, Client: &http.Client{
 			Timeout:   5 * time.Second,
-			Transport: otelhttp.NewTransport(http.DefaultTransport),
+			Transport: otelhttp.NewTransport(id.Transport("auth")),
 		}}, time.Minute),
 		notification.SMTP{Addr: cfg.SMTPAddr, From: "no-reply@cnpg.example"},
 		logger,
@@ -135,16 +142,6 @@ func run(replay bool) error {
 		health.Require("postgres", pool.Ping),
 		health.Require("nats", natsx.Connected(nc)),
 	)
-	mux := http.NewServeMux()
-	probes.Register(mux)
-	mux.Handle("GET /metrics", promhttp.Handler())
-
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpx.Chain(httpx.Routes(mux), httpx.Observe(), httpx.RequestID, httpx.Recover(logger)),
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-	}
 	logger.Info("notification listening", "addr", cfg.HTTPAddr)
-	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), srv, cfg.ShutdownTimeout)
+	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
 }

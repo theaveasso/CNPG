@@ -76,8 +76,8 @@ func TestAccessToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := verifier.Verify(tt.token)
-			if tt.valid && (err != nil || got != userID) {
-				t.Errorf("got %s, %v; want %s", got, err, userID)
+			if tt.valid && (err != nil || got.UserID != userID) {
+				t.Errorf("got %v, %v; want %s", got, err, userID)
 			}
 			if !tt.valid && !errors.Is(err, authn.ErrInvalidToken) {
 				t.Errorf("err = %v, want ErrInvalidToken", err)

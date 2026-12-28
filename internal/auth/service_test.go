@@ -13,6 +13,11 @@ import (
 
 func newTestService(t *testing.T, refreshTTL time.Duration) *Service {
 	t.Helper()
+	return newLimitedService(t, refreshTTL, DefaultLoginLimits())
+}
+
+func newLimitedService(t *testing.T, refreshTTL time.Duration, limits LoginLimits) *Service {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test")
 	}
@@ -21,7 +26,7 @@ func newTestService(t *testing.T, refreshTTL time.Duration) *Service {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	svc, err := NewService(NewStore(pool), newSigner(t), refreshTTL)
+	svc, err := NewService(NewStore(pool, limits), newSigner(t), refreshTTL)
 	if err != nil {
 		t.Fatalf("new service: %v", err)
 	}

@@ -7,10 +7,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
-	"time"
 
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/auth"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
@@ -19,20 +18,29 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
+	"golang.org/x/sync/errgroup"
 )
 
 var version = "dev"
 
 func main() {
+	cmd := registerCommands()
 	cli.Main(cli.Service{
 		Name:        "auth",
 		Version:     version,
 		ProbeAddr:   probeAddr,
 		DatabaseURL: databaseURL,
 		Migrations:  db.Migrations("auth"),
-		Run:         run,
+		AuditLog:    true,
+		Run: func() error {
+			if cmd.given() {
+				return cmd.run(os.Stdout)
+			}
+			return run()
+		},
 	})
 }
 
@@ -67,6 +75,7 @@ func run() error {
 
 	pool, err := postgres.Open(ctx, postgres.Options{
 		URL:        cfg.DBURL,
+		OwnerURL:   cfg.OwnerURL,
 		MaxConns:   cfg.DBMaxConns,
 		Migrations: db.Migrations("auth"),
 		Migrate:    cfg.MigrateOnStart,
@@ -77,37 +86,43 @@ func run() error {
 	defer pool.Close()
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
-	key, err := authn.LoadPrivateKey(cfg.PrivateKeyFile)
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+	signer, err := authn.LoadSigner(cfg.PrivateKeyFile, cfg.AccessTTL)
 	if err != nil {
 		return fmt.Errorf("load signing key: %w", err)
 	}
-	signer := authn.NewSigner(key, cfg.AccessTTL)
 	logger.Info("signing key loaded", "key_id", authn.KeyID(signer.PublicKey()))
 
-	svc, err := auth.NewService(auth.NewStore(pool), signer, cfg.RefreshTTL)
+	store := auth.NewStore(pool, cfg.Limits)
+	svc, err := auth.NewService(store, signer, cfg.RefreshTTL)
 	if err != nil {
 		return fmt.Errorf("create auth service: %w", err)
 	}
 
 	probes := health.New(logger, health.Require("postgres", pool.Ping))
-	mux := http.NewServeMux()
-	probes.Register(mux)
-	mux.Handle("GET /metrics", promhttp.Handler())
-	auth.NewHandler(svc, authn.NewVerifier(signer.PublicKey())).Register(mux)
-	mux.HandleFunc("/", httpx.NotFound)
+	api := http.NewServeMux()
+	auth.NewHandler(svc, signer.Verifier()).Register(api)
+	api.HandleFunc("/", httpx.NotFound)
 
-	srv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpx.Chain(httpx.Routes(mux),
-			httpx.Observe(),
-			httpx.RequestID,
-			httpx.AccessLog(logger),
-			httpx.Recover(logger),
-		),
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-	}
+	workCtx, stopWork := context.WithCancel(context.Background())
+	var work sync.WaitGroup
+	work.Go(func() { store.ForgetAttempts(workCtx) })
+	defer func() {
+		stopWork()
+		work.Wait()
+	}()
 
-	logger.Info("auth service listening", "addr", srv.Addr)
-	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), srv, cfg.ShutdownTimeout)
+	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
+	g.Go(func() error {
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		logger.Info("auth service listening", "addr", cfg.InternalAddr, "metrics", cfg.HTTPAddr)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(api, logger), logger), cfg.ShutdownTimeout)
+	})
+	return g.Wait()
 }

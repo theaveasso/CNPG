@@ -14,7 +14,7 @@ import (
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (email, password_hash)
 VALUES ($1, $2)
-RETURNING id, email, password_hash, created_at
+RETURNING id, email, password_hash, created_at, roles
 `
 
 type CreateUserParams struct {
@@ -30,12 +30,13 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.Roles,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, email, password_hash, created_at FROM users
+SELECT id, email, password_hash, created_at, roles FROM users
 WHERE email = $1
 `
 
@@ -47,12 +48,13 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.Roles,
 	)
 	return i, err
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, email, password_hash, created_at FROM users
+SELECT id, email, password_hash, created_at, roles FROM users
 WHERE id = $1
 `
 
@@ -64,6 +66,57 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.Roles,
+	)
+	return i, err
+}
+
+const grantRole = `-- name: GrantRole :one
+UPDATE users
+SET roles = array_append(roles, $1::text)
+WHERE email = $2 AND NOT $1::text = ANY(roles)
+RETURNING id, email, password_hash, created_at, roles
+`
+
+type GrantRoleParams struct {
+	Role  string
+	Email string
+}
+
+func (q *Queries) GrantRole(ctx context.Context, arg GrantRoleParams) (User, error) {
+	row := q.db.QueryRow(ctx, grantRole, arg.Role, arg.Email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.Roles,
+	)
+	return i, err
+}
+
+const revokeRole = `-- name: RevokeRole :one
+UPDATE users
+SET roles = array_remove(roles, $1::text)
+WHERE email = $2 AND $1::text = ANY(roles)
+RETURNING id, email, password_hash, created_at, roles
+`
+
+type RevokeRoleParams struct {
+	Role  string
+	Email string
+}
+
+func (q *Queries) RevokeRole(ctx context.Context, arg RevokeRoleParams) (User, error) {
+	row := q.db.QueryRow(ctx, revokeRole, arg.Role, arg.Email)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.CreatedAt,
+		&i.Roles,
 	)
 	return i, err
 }

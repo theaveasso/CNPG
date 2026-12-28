@@ -4,30 +4,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httputil"
-	"net/url"
-	"time"
 
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-func newProxy(target *url.URL) *httputil.ReverseProxy {
+func newProxy(to Upstream) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
+			pr.SetURL(to.URL)
 			pr.SetXForwarded()
+			// One address, the client's: the services behind us shouldn't have to read a list.
+			pr.Out.Header.Set(clientip.Header, clientip.From(pr.In.Context()).String())
 			pr.Out.Header.Set(httpx.RequestIDHeader, httpx.RequestIDFrom(pr.In.Context()))
 		},
-		Transport: otelhttp.NewTransport(&http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			MaxIdleConns:          100,
-			MaxIdleConnsPerHost:   100,
-			IdleConnTimeout:       90 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		}),
+		Transport: otelhttp.NewTransport(to.Transport),
 		ModifyResponse: func(resp *http.Response) error {
 			resp.Header.Del(httpx.RequestIDHeader)
 			return nil

@@ -17,9 +17,10 @@ UPDATE refresh_tokens
 SET revoked_at = now()
 WHERE family_id = @family_id AND revoked_at IS NULL;
 
--- name: RevokeFamilyOf :execrows
+-- name: RevokeFamilyOf :many
 UPDATE refresh_tokens
 SET revoked_at = now()
 WHERE
     revoked_at IS NULL
-    AND family_id = (SELECT t.family_id FROM refresh_tokens t WHERE t.token_hash = @token_hash);
+    AND family_id = (SELECT t.family_id FROM refresh_tokens t WHERE t.token_hash = @token_hash)
+RETURNING user_id;

@@ -2,12 +2,10 @@ package authn
 
 import (
 	"context"
-	"crypto/ed25519"
 	"log/slog"
 	"slices"
 	"strings"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
@@ -29,7 +27,7 @@ func (v *Verifier) UnaryInterceptor(public ...string) grpc.UnaryServerIntercepto
 		if !ok {
 			return nil, ErrMissingToken
 		}
-		id, trusted, err := v.verifyRPC(token, info.FullMethod)
+		claims, trusted, err := v.verifyRPC(token, info.FullMethod)
 		if err != nil {
 			slog.InfoContext(ctx, "access token refused", "err", err)
 			return nil, ErrInvalidToken
@@ -37,7 +35,7 @@ func (v *Verifier) UnaryInterceptor(public ...string) grpc.UnaryServerIntercepto
 		if trusted {
 			ctx = context.WithValue(ctx, serviceKey{}, true)
 		}
-		return handler(withUserID(ctx, id), req)
+		return handler(withClaims(ctx, claims), req)
 	}
 }
 
@@ -53,24 +51,25 @@ func WithToken(ctx context.Context, token string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, authMetadataKey, "Bearer "+token)
 }
 
-func (v *Verifier) TrustService(key ed25519.PublicKey, methods ...string) *Verifier {
+// TrustService accepts tokens a service signed itself, and only for these methods.
+func (v *Verifier) TrustService(service *Verifier, methods ...string) *Verifier {
 	trusting := *v
-	trusting.services = append(slices.Clone(v.services), trustedService{verifier: NewVerifier(key), methods: methods})
+	trusting.services = append(slices.Clone(v.services), trustedService{verifier: service, methods: methods})
 	return &trusting
 }
 
-func (v *Verifier) verifyRPC(token, method string) (id uuid.UUID, service bool, err error) {
-	id, err = v.Verify(token)
+func (v *Verifier) verifyRPC(token, method string) (claims Claims, service bool, err error) {
+	claims, err = v.Verify(token)
 	if err == nil {
-		return id, false, nil
+		return claims, false, nil
 	}
 	for _, s := range v.services {
 		if !slices.Contains(s.methods, method) {
 			continue
 		}
-		if id, err := s.verifier.Verify(token); err == nil {
-			return id, true, nil
+		if c, err := s.verifier.Verify(token); err == nil {
+			return Claims{UserID: c.UserID}, true, nil
 		}
 	}
-	return uuid.Nil, false, err
+	return Claims{}, false, err
 }

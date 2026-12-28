@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferclient"
@@ -60,7 +62,12 @@ func run() error {
 		}
 	}()
 
-	pub, err := authn.LoadPublicKey(cfg.PublicKeyFile)
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+	verifier, err := authn.LoadVerifier(cfg.PublicKeyFile)
 	if err != nil {
 		return fmt.Errorf("read auth public key: %w", err)
 	}
@@ -71,13 +78,13 @@ func run() error {
 	}
 	defer rdb.Close()
 
-	wallet, err := walletclient.New(cfg.WalletAddr, 5*time.Second)
+	wallet, err := walletclient.New(cfg.WalletAddr, id.GRPCClient("wallet"), 5*time.Second)
 	if err != nil {
 		return err
 	}
 	defer wallet.Close()
 
-	transfer, err := transferclient.New(cfg.TransferAddr, 10*time.Second)
+	transfer, err := transferclient.New(cfg.TransferAddr, id.GRPCClient("transfer"), 10*time.Second)
 	if err != nil {
 		return err
 	}
@@ -86,17 +93,18 @@ func run() error {
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: gateway.New(gateway.Config{
-			AuthURL:   cfg.AuthURL,
-			Webhooks:  cfg.WebhookURL,
-			WalletURL: cfg.WalletURL,
-			Wallet:    wallet,
-			Transfer:  transfer,
-			Verifier:  authn.NewVerifier(pub),
-			Redis:     rdb,
-			IPLimit:   cfg.IPLimit,
-			UserLimit: cfg.UserLimit,
-			Origins:   cfg.Origins,
-			Logger:    logger,
+			Auth:       upstream(id, "auth", cfg.AuthAddr),
+			Webhooks:   upstream(id, "webhook", cfg.WebhookAddr),
+			WalletHTTP: upstream(id, "wallet", cfg.WalletHTTPAddr),
+			Wallet:     wallet,
+			Transfer:   transfer,
+			Verifier:   verifier,
+			Redis:      rdb,
+			IPLimit:    cfg.IPLimit,
+			UserLimit:  cfg.UserLimit,
+			Origins:    cfg.Origins,
+			Proxies:    cfg.TrustedProxies,
+			Logger:     logger,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,  // slowloris: headers sent a byte at a time
 		ReadTimeout:       10 * time.Second, // the whole request, body included
@@ -114,4 +122,8 @@ func run() error {
 	})
 	g.Go(func() error { return httpx.Serve(gctx, srv, cfg.ShutdownTimeout) })
 	return g.Wait()
+}
+
+func upstream(id *mtls.Identity, service, addr string) gateway.Upstream {
+	return gateway.Upstream{URL: &url.URL{Scheme: "https", Host: addr}, Transport: id.Transport(service)}
 }

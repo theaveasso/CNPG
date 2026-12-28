@@ -20,6 +20,10 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | Three copies of the wallet run at once | one leader runs the nightly jobs, and another takes over if it dies |
 | Everything was down when a job was due | it runs once when a copy is back |
 | The payment provider's file is imported twice | nothing changes the second time |
+| Someone guesses passwords | after 5 failures on an account it has to wait, longer each time, and nothing shows which accounts exist |
+| A stolen refresh token is used | the second use ends the session, for the thief too |
+| A certificate or signing key is replaced | the services pick it up while they run, and nobody is signed out |
+| Someone edits the audit log, as the database's owner | `make verify-audit` finds the first record that was changed |
 | A service gets `SIGTERM` | it says it isn't ready, finishes the requests in progress, then closes its connections |
 | Several copies of a service start on a new database | one applies the migrations and the others wait for it |
 
@@ -30,9 +34,11 @@ The reasoning behind each part: [What a Go server needs before you trust it with
 ```mermaid
 flowchart TD
     client["Client"] -- "HTTP + JSON" --> gw["Gateway :8080"]
-    gw -- "HTTP" --> auth["Auth :8082"]
+    gw -- "HTTPS" --> auth["Auth :9082"]
     gw -- "gRPC" --> wallet["Wallet :9081"]
     gw -- "gRPC" --> transfer["Transfer :9083"]
+    staff["Reviewer"] -- "HTTPS" --> review["Transfer reviews :9093"]
+    review --- transfer
     transfer -- "hold, capture, release" --> wallet
     transfer -- "what each user sent lately" --> redis
     transfer --> tdb[("Postgres: transfer")]
@@ -46,12 +52,14 @@ flowchart TD
     nats --> note["Notification :8084"]
     note -- "email addresses" --> auth
     note --> ndb[("Postgres: notification")]
-    gw -- "HTTP" --> hook["Webhook :8085"]
+    gw -- "HTTPS" --> hook["Webhook :9085"]
     nats --> hook
     hook --> hdb[("Postgres: webhook")]
     hook -- "signed HTTPS" --> theirs["Users' servers"]
     note -- "SMTP" --> mail["Mailpit"]
 ```
+
+Our services only talk to each other over mutual TLS: see [Security](#security).
 
 | Service | Job |
 |---|---|
@@ -96,7 +104,14 @@ flowchart TD
 - Token-bucket rate limits in Redis, shared by every gateway: per IP on login, per user after it.
 - Ed25519 access tokens that each service verifies by itself.
 - Refresh tokens that work once. Reusing an old one revokes the session.
+- Sign-ins that fail too often have to wait, by account and by address.
 - Argon2id passwords, with a limit on how many are hashed at a time.
+
+**Nobody trusted for being inside**
+- Mutual TLS between the services, with a list of who may call what.
+- Each service has its own Postgres role, which can't change the schema, the ledger or the audit log.
+- An audit log of sign-ins, roles, reviews and settlement files, where every record has the hash of the one before it.
+- Certificates and signing keys that can be replaced while everything runs.
 
 **Easy to operate**
 - Structured logs, with one request ID and trace ID followed across HTTP and gRPC.
@@ -112,7 +127,7 @@ flowchart TD
 
 ## Run it
 
-You need Go 1.27+, Docker and Make.
+You need Go 1.27+, Docker and Make. `make keys` makes the signing keys and the certificates, and keeps the ones you have.
 
 ```bash
 cp .env.example .env
@@ -138,9 +153,13 @@ This builds the images and starts all six services beside Postgres and the rest,
 
 For more copies of a service: `docker compose --profile app up -d --scale wallet=3`.
 
+### From an older version
+
+`git pull`, then `make run-all`: it makes the certificates, and your `.env` and data keep working. Each service then warns that it signs in to Postgres as a superuser. To give them their own roles, copy the `*_DB_PASSWD`, `*_DATABASE_URL` and `*_OWNER_DATABASE_URL` lines from `.env.example`. `TRANSFER_REVIEWERS` is gone: use `make grant-role`.
+
 ## Health and migrations
 
-The gateway answers on its metrics port, 9080, and never on the public one. Transfer answers on 8083, and the others on their HTTP port.
+These answer in plain HTTP on the port with the metrics: 9080 for the gateway, 8081 for the wallet, 8082 for auth, 8083 for transfer, 8084 for notification and 8085 for webhook. Nothing else is on those ports.
 
 | Path | Fails when | Use it to |
 |---|---|---|
@@ -153,10 +172,11 @@ The gateway answers on its metrics port, 9080, and never on the public one. Tran
 
 This wallet still works without Redis, so it stays ready. The reason something is down is in the logs only. A probe can take 2 seconds to answer, so give it a timeout of 3 or more.
 
-Each service also has two flags: `-healthcheck` exits 0 if the running service is ready, and `-migrate` applies the migrations and exits. The gateway has no database, so it has no `-migrate`. The others need only their database URL for it.
+Each service also has two flags: `-healthcheck` exits 0 if the running service is ready, and `-migrate` applies the migrations and exits. The gateway has no database, so it has no `-migrate`. The others need only their two database URLs for it.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `AUTH_OWNER_DATABASE_URL`, and the same for `WALLET`, `TRANSFER`, `NOTIFICATION` and `WEBHOOK` | the same as `*_DATABASE_URL` | who runs the migrations and owns the tables |
 | `MIGRATE_ON_START` | `true` in dev, `false` in prod | apply migrations at startup, and create the database if there is none. When it's off, a service refuses to start on a database that is behind |
 | `AUTH_DRAIN_DELAY`, `WALLET_DRAIN_DELAY`, `TRANSFER_DRAIN_DELAY`, `NOTIFICATION_DRAIN_DELAY`, `WEBHOOK_DRAIN_DELAY`, `GATEWAY_DRAIN_DELAY` | `0s` | how long `/readyz` fails before the servers stop, so load balancers can notice |
 | `APP_GATEWAY_PORT` | `8090` | the gateway's port with `make compose-up` |
@@ -318,7 +338,7 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 | `WEBHOOK_SECRET_OVERLAP` | `24h` | how long a replaced secret keeps signing. `overlap_seconds` in the request changes it, and 0 ends the old one now |
 | `WEBHOOK_CONCURRENCY`, `WEBHOOK_ENDPOINT_CONCURRENCY` | `200`, `4` | deliveries at once from each copy, and to one endpoint |
 | `WEBHOOK_RETENTION` | `720h` | how long the delivery log is kept, waiting deliveries included |
-| `GATEWAY_WEBHOOK_URL` | `http://localhost:8085` | where the gateway finds the service |
+| `GATEWAY_WEBHOOK_ADDR` | `localhost:9085` | where the gateway finds the service |
 
 `WEBHOOK_HTTP_ADDR`, `WEBHOOK_DB_MAX_CONNS` and `WEBHOOK_SHUTDOWN_TIMEOUT` work like the other services' settings.
 
@@ -333,13 +353,22 @@ curl -s $API/v1/transfers/$TRANSFER/refunds \
 
 `GET /v1/transfers/{id}` then shows how much was `refunded`. Refunds aren't checked for risk, and don't use up the receiver's limits.
 
-A risky transfer answers `202` with the status `in_review`, and its money waits on hold. Reviewers work on the transfer service's internal port, 8083, which the gateway never forwards to. They sign in like any user, and their user ID, from `GET /v1/auth/me`, must be in `TRANSFER_REVIEWERS`:
+A risky transfer answers `202` with the status `in_review`, and its money waits on hold. Reviewers work on a port of the transfer service that the gateway never forwards to. They need the `ops` certificate, and a user with the reviewer role:
 
 ```bash
-REVIEWS=http://localhost:8083/internal
-curl -s $REVIEWS/reviews -H "Authorization: Bearer $REVIEWER"
-curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER" -d '{"note":"Called Alice"}'
+make grant-role ROLE=reviewer EMAIL=dana@example.com
 ```
+
+Dana signs in after that, and her access token goes in `OPS_TOKEN`. `cmd/ops` is a small curl that shows the certificate:
+
+```bash
+export OPS_TOKEN=...
+REVIEWS=https://localhost:9093/internal
+go run ./cmd/ops transfer $REVIEWS/reviews
+go run ./cmd/ops -d '{"note":"Called Alice"}' transfer $REVIEWS/transfers/$TRANSFER/approve
+```
+
+`make revoke-role` takes the role away. It is in the access token, so it can still work for the 15 minutes that one lives.
 
 | Internal path | What it does |
 |---|---|
@@ -350,7 +379,7 @@ curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER
 
 | Setting | Default | What it does |
 |---|---|---|
-| `TRANSFER_REVIEWERS` | nobody | user IDs that may review, separated by commas |
+| `TRANSFER_INTERNAL_ADDR` | `:9093` | where the review API listens |
 | `TRANSFER_REVIEW_TIMEOUT` | `24h` | how long a review can wait before the transfer fails |
 | `TRANSFER_RISK_MAX_COUNT` | `10` | transfers in the count window. One more is refused |
 | `TRANSFER_RISK_COUNT_WINDOW` | `10m` | the count window |
@@ -361,6 +390,61 @@ curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER
 | `TRANSFER_RISK_NEW_WALLET_AGE` | `24h` | a wallet younger than this is new |
 | `TRANSFER_RISK_USD_RATES` | `KHR=4000` | units of each currency in a US dollar, only for these limits. A currency that isn't here needs a review |
 | `TRANSFER_REDIS_URL` | `redis://localhost:6379/0` | where the counting happens |
+
+## Security
+
+### Between the services
+
+Every service has a certificate with its name in it, in `secrets/tls`, from a CA that `make keys` makes and whose private key it then forgets. Both sides of a call check the other's. A certificate isn't enough: each API lists who may call what.
+
+| API | Port | Who may call it |
+|---|---|---|
+| auth, `/v1/auth/` | 9082 | gateway |
+| auth, `/internal/users/{id}` | 9082 | notification |
+| wallet, gRPC | 9081 | gateway. For holds, only transfer |
+| wallet, statements | 9091 | gateway |
+| transfer, gRPC | 9083 | gateway |
+| transfer, reviews | 9093 | ops, with a reviewer's token |
+| webhook | 9085 | gateway |
+
+`make certs` makes new certificates, also while the services run: they first learn to trust the new CA, and get their certificates from it a few seconds later. They read the files again within 2 seconds. An alert fires two weeks before one expires. Postgres, Redis and NATS don't use TLS here yet.
+
+`make rotate-keys` replaces the keys that sign tokens in the same way. Tokens carry the ID of their key, so the ones from the old key work until they expire. If a key was stolen, `make rotate-keys FLAGS=-revoke` refuses them at once, and everyone gets a new token with their refresh token.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AUTH_TLS_DIR`, and the same for the other five | `secrets/tls/auth` | the directory with `ca.pem`, `cert.pem` and `key.pem` |
+| `AUTH_INTERNAL_ADDR` | `:9082` | where auth's API listens |
+| `WALLET_INTERNAL_ADDR` | `:9091` | where the wallet's HTTP API listens |
+| `WEBHOOK_INTERNAL_ADDR` | `:9085` | where webhook's API listens |
+| `GATEWAY_AUTH_ADDR`, `NOTIFICATION_AUTH_ADDR` | `localhost:9082` | where they find auth |
+
+### Signing in
+
+After 5 failures on one account, or 50 from one address, the next try has to wait 30 seconds, then a minute, and so on up to 15 minutes. The answer is `429` with `Retry-After`, the right password doesn't help, and an account that doesn't exist answers the same. Signing in clears the account's count, and so does an hour without failures. Someone can keep a stranger's account waiting this way, but the sessions its owner has already keep working. Registering still says if an email is taken.
+
+If the gateway is behind a load balancer, list its networks in `GATEWAY_TRUSTED_PROXIES`. Only then does the gateway read the client's address from `X-Forwarded-For`, from the end, up to the first address that isn't yours. What a client writes in it itself is ignored. The limits count an IPv6 /64 as one address.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `AUTH_LOGIN_ACCOUNT_FAILURES` | `5` | failures on one account before a wait |
+| `AUTH_LOGIN_ADDRESS_FAILURES` | `50` | failures from one address before a wait |
+| `GATEWAY_TRUSTED_PROXIES` | nobody | networks like `10.0.0.0/8`, separated by commas |
+
+### In the database
+
+Each service signs in as `<service>_app`. The migrations make the role and say what it may do. The first start gives it the password in `*_DATABASE_URL`, and changes it if you do. It can't reach another service's database, change a table, or change or delete anything in the ledger or the audit log. Auth can't even give a user a role: `make grant-role` signs in as the owner.
+
+### The audit log
+
+Auth, transfer and wallet each write one, in the same transaction as what happened: sign-ins that worked or failed, reused tokens, roles, reviews, and settlement files.
+
+| Command | What it does |
+|---|---|
+| `make audit-log SERVICE=auth` | the last 20 records |
+| `make verify-audit SERVICE=auth` | checks every hash, and names the first record that is wrong |
+
+Someone who owns the database could still rewrite the whole log, or cut off its end. So the check prints a line to keep somewhere else. Give it back next time, and it finds that too: `make verify-audit SERVICE=auth HEAD=32:76e3...`
 
 ## Jobs and checks
 
@@ -412,7 +496,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | `WALLET_RECONCILE_EVERY` | `24h` | how often to check the books |
 | `WALLET_RECONCILE_AT` | `2h` | how long after midnight UTC |
 | `WALLET_OUTBOX_RETENTION` | `168h` | how long published events are kept, at least `1h` |
-| `GATEWAY_WALLET_URL` | `http://localhost:8081` | where the gateway gets statements |
+| `GATEWAY_WALLET_HTTP_ADDR` | `localhost:9091` | where the gateway gets statements |
 
 ## See what it's doing
 
@@ -421,7 +505,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, a certificate that expires, password guessing, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -430,10 +514,10 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | Method and path | What it does | Needs |
 |---|---|---|
 | `POST /v1/auth/register` | create an account | |
-| `POST /v1/auth/login` | get an access token and a refresh token | |
+| `POST /v1/auth/login` | get an access token and a refresh token. After too many failures, `429` with `Retry-After` | |
 | `POST /v1/auth/refresh` | swap a refresh token for new tokens | |
 | `POST /v1/auth/logout` | end the session | |
-| `GET /v1/auth/me` | the current user | token |
+| `GET /v1/auth/me` | the current user and their roles | token |
 | `POST /v1/wallets` | open a wallet, in USD or KHR | token |
 | `GET /v1/wallets/{id}` | one wallet | token |
 | `GET /v1/wallets/{id}/balance` | its balance | token |
@@ -461,7 +545,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 ## Project layout
 
 ```
-cmd/                 one small main per program
+cmd/                 one small main per program: the services, and tools for keys, certificates and calling internal APIs
 internal/
   auth/              accounts, passwords, tokens
   fx/                exchange rates, spread, fees and rounding
@@ -474,7 +558,7 @@ internal/
     walletevents/    the events other services can read
   webhook/           endpoints, secrets, deliveries and the worker that sends them
     signature/       signs and checks webhooks
-  platform/          shared pieces: errors, logging, health checks, migrations, idempotency, outbox, scheduled jobs, test containers, ...
+  platform/          shared pieces: errors, logging, mutual TLS, tokens, the audit log, health checks, migrations, idempotency, outbox, scheduled jobs, test containers, ...
 db/                  migrations, built into the services, and SQL queries
 proto/               gRPC contracts
 gen/                 code generated by buf
@@ -494,6 +578,7 @@ Dockerfile           one for all six services
 | `make test-race` | the same, under the race detector |
 | `make cover` | the same, with test coverage |
 | `make lint` | gofmt, vet, staticcheck and buf lint |
+| `make vulncheck` | known vulnerabilities in code we call. CI also runs it every morning |
 | `make test-alerts` | the Prometheus config and alert rules |
 | `make images scan` | builds the images, writes an SBOM for each to `dist/`, and fails on a serious vulnerability that has a fix. The first run downloads a database of about 5 GB, kept in the `cnpg-grype-db` volume |
 | `make fuzz` | random page cursors, for 20 seconds |
@@ -503,6 +588,6 @@ Dockerfile           one for all six services
 
 - End-to-end tests that run all the services together. Today each package is tested on its own, against real databases in containers.
 - Deposits from a real payment provider. For now, any user can fund their own wallet.
-- Staff roles. For now, `TRANSFER_REVIEWERS` lists who may review transfers.
-- TLS between services.
-- Trusted proxy addresses, so the IP limit works behind a load balancer.
+- TLS to Postgres, Redis and NATS.
+- Checking that an email address belongs to whoever registers it. Until then, registering shows which addresses have an account.
+- A second factor for reviewers.

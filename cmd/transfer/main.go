@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
@@ -33,6 +33,7 @@ import (
 	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 )
 
 const (
@@ -49,6 +50,7 @@ func main() {
 		ProbeAddr:   probeAddr,
 		DatabaseURL: databaseURL,
 		Migrations:  db.Migrations("transfer"),
+		AuditLog:    true,
 		Run:         run,
 	})
 }
@@ -85,6 +87,7 @@ func run() error {
 
 	pool, err := postgres.Open(ctx, postgres.Options{
 		URL:        cfg.DBUrl,
+		OwnerURL:   cfg.OwnerURL,
 		MaxConns:   cfg.DBMaxConns,
 		Migrations: db.Migrations("transfer"),
 		Migrate:    cfg.MigrateOnStart,
@@ -95,12 +98,17 @@ func run() error {
 	defer pool.Close()
 	outbox.RegisterMetrics(pool)
 
-	pubKey, err := authn.LoadPublicKey(cfg.PublicKeyFile)
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+
+	verifier, err := authn.LoadVerifier(cfg.PublicKeyFile)
 	if err != nil {
 		return fmt.Errorf("load auth public key: %w", err)
 	}
-
-	privKey, err := authn.LoadPrivateKey(cfg.PrivateKeyFile)
+	signer, err := authn.LoadSigner(cfg.PrivateKeyFile, serviceTokenTTL)
 	if err != nil {
 		return fmt.Errorf("load transfer private key: %w", err)
 	}
@@ -118,7 +126,7 @@ func run() error {
 		return err
 	}
 
-	wallet, err := walletclient.New(cfg.WalletAddr, walletTimeout)
+	wallet, err := walletclient.New(cfg.WalletAddr, id.GRPCClient("wallet"), walletTimeout)
 	if err != nil {
 		return err
 	}
@@ -130,15 +138,12 @@ func run() error {
 	}
 	defer rdb.Close()
 
-	svc := transfer.NewService(pool, wallet, authn.NewSigner(privKey, serviceTokenTTL), transfer.Options{
+	svc := transfer.NewService(pool, wallet, signer, transfer.Options{
 		Redis:         rdb,
 		Limits:        cfg.Limits,
 		Rates:         cfg.Rates,
 		ReviewTimeout: cfg.ReviewTimeout,
 	})
-	if len(cfg.Reviewers) == 0 {
-		logger.Warn("TRANSFER_REVIEWERS is empty: nobody can approve a risky transfer, so it fails after the timeout", "timeout", cfg.ReviewTimeout)
-	}
 
 	workCtx, stopWork := context.WithCancel(context.Background())
 	var work sync.WaitGroup
@@ -149,9 +154,13 @@ func run() error {
 		work.Wait()
 	}()
 
-	verifier := authn.NewVerifier(pubKey)
 	srv := grpcx.NewServer(
 		logger,
+		id.GRPCServer(mtls.Callers{
+			transferv1.TransferService_ServiceDesc.ServiceName:    {"gateway"},
+			healthpb.Health_ServiceDesc.ServiceName:               {"gateway", "ops"},
+			reflectionpb.ServerReflection_ServiceDesc.ServiceName: {"ops"},
+		}),
 		verifier.UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
 	)
 	transferv1.RegisterTransferServiceServer(srv, transfer.NewGRPCServer(svc))
@@ -167,18 +176,17 @@ func run() error {
 		health.Optional("nats", natsx.Connected(nc)),
 		health.Optional("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }),
 	)
-	reviews := transfer.NewReviewHandler(svc, verifier, cfg.Reviewers, logger)
-	internal := func(mux *http.ServeMux) {
-		probes.Register(mux)
-		mux.Handle("/internal/", reviews)
-	}
 	context.AfterFunc(ctx, healthSrv.Shutdown)
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
-		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, internal), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, probes.Register), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
-		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "metrics", cfg.MetricsAddr)
+		reviews := transfer.NewReviewHandler(svc, verifier, logger)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, reviews, logger), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "reviews", cfg.InternalAddr, "metrics", cfg.MetricsAddr)
 		return grpcx.Serve(gctx, srv, cfg.GRPCAddr, cfg.ShutdownTimeout)
 	})
 	return g.Wait()

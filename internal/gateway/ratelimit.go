@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 )
 
@@ -67,12 +67,8 @@ func (l *Limiter) Middleware(key func(*http.Request) string) httpx.Middleware {
 	}
 }
 
-func clientIP(r *http.Request) string {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		ip = r.RemoteAddr
-	}
-	return "ip:" + ip
+func clientNetwork(r *http.Request) string {
+	return "ip:" + clientip.Network(clientip.From(r.Context()))
 }
 
 func userID(r *http.Request) string {

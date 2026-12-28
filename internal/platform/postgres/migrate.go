@@ -92,6 +92,19 @@ func Migrate(ctx context.Context, dsn string, files fs.FS) (uint, error) {
 	}
 }
 
+// MigrateAs applies the migrations as the user in owner, and then lets the user in dsn sign in.
+// Without an owner, the user in dsn does everything.
+func MigrateAs(ctx context.Context, owner, dsn string, files fs.FS) (uint, error) {
+	if owner == "" {
+		owner = dsn
+	}
+	version, err := Migrate(ctx, owner, files)
+	if err != nil {
+		return version, err
+	}
+	return version, allowLogin(ctx, owner, dsn)
+}
+
 // ensureDatabase is for a service that is newer than the Postgres volume: the script that
 // creates the databases runs only once, on an empty one.
 func ensureDatabase(ctx context.Context, cfg *pgx.ConnConfig) error {

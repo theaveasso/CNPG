@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -35,13 +36,13 @@ func newHoldAPI(t *testing.T, svc *Service, trust ...func(*authn.Verifier) *auth
 	for _, fn := range trust {
 		verifier = fn(verifier)
 	}
-	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), verifier.UnaryInterceptor())
+	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), nil, verifier.UnaryInterceptor())
 	walletv1.RegisterWalletServiceServer(srv, NewGRPCServer(svc, nil))
 	lis := bufconn.Listen(1 << 20)
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
-	client, err := walletclient.New("passthrough:///wallet", 10*time.Second,
+	client, err := walletclient.New("passthrough:///wallet", insecure.NewCredentials(), 10*time.Second,
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	if err != nil {
 		t.Fatalf("client: %v", err)
@@ -177,7 +178,7 @@ func TestDescribeWallet(t *testing.T) {
 	}
 	service := authn.NewSigner(serviceKey, time.Minute)
 	users := newHoldAPI(t, NewService(store), func(v *authn.Verifier) *authn.Verifier {
-		return v.TrustService(service.PublicKey(), walletv1.WalletService_DescribeWallet_FullMethodName)
+		return v.TrustService(authn.NewVerifier(service.PublicKey()), walletv1.WalletService_DescribeWallet_FullMethodName)
 	})
 	forAlice := holdAPI{Client: users.Client, signer: service}.as(t, alice)
 

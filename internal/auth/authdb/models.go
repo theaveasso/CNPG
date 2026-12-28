@@ -11,6 +11,30 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditLog struct {
+	Seq int64
+	At  time.Time
+	// user:<id>, operator:<name on the computer that ran a command>, or anonymous.
+	Actor  string
+	Action string
+	Target string
+	// json and not jsonb, which would change the text that was hashed.
+	Details   []byte
+	Client    string
+	RequestID string
+	TraceID   string
+	PrevHash  []byte
+	Hash      []byte
+}
+
+type LoginAttempt struct {
+	Kind         string
+	Key          []byte
+	Failures     int32
+	LastAt       time.Time
+	BlockedUntil time.Time
+}
+
 type RefreshToken struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID
@@ -28,4 +52,5 @@ type User struct {
 	Email        string
 	PasswordHash string
 	CreatedAt    time.Time
+	Roles        []string
 }

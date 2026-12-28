@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/theaveasso/cnpg/internal/platform/audit"
 )
 
 const (
@@ -109,8 +111,15 @@ func (s *Store) ImportSettlement(ctx context.Context, r io.Reader, name string, 
 		if err != nil {
 			return fmt.Errorf("compare: %w", err)
 		}
-		return tx.QueryRow(ctx, settlementSQL+`
+		err = tx.QueryRow(ctx, settlementSQL+`
 			SELECT count(*) FROM settlement WHERE result = 'matched' AND (our_day = $1 OR their_day = $1)`, f.day).Scan(&out.Matched)
+		if err != nil || out.Repeated {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Event{
+			Action: "settlement.imported", Target: "settlement:" + f.day.Format(time.DateOnly),
+			Details: map[string]any{"file": f.name, "sha256": hex.EncodeToString(f.sha256[:]), "lines": len(f.lines), "problems": out.Found},
+		})
 	})
 	if err != nil {
 		return Settlement{}, fmt.Errorf("import settlement: %w", err)

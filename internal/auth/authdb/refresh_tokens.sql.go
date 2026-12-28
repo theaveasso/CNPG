@@ -73,20 +73,33 @@ func (q *Queries) RevokeFamily(ctx context.Context, familyID uuid.UUID) (int64, 
 	return result.RowsAffected(), nil
 }
 
-const revokeFamilyOf = `-- name: RevokeFamilyOf :execrows
+const revokeFamilyOf = `-- name: RevokeFamilyOf :many
 UPDATE refresh_tokens
 SET revoked_at = now()
 WHERE
     revoked_at IS NULL
     AND family_id = (SELECT t.family_id FROM refresh_tokens t WHERE t.token_hash = $1)
+RETURNING user_id
 `
 
-func (q *Queries) RevokeFamilyOf(ctx context.Context, tokenHash []byte) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeFamilyOf, tokenHash)
+func (q *Queries) RevokeFamilyOf(ctx context.Context, tokenHash []byte) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, revokeFamilyOf, tokenHash)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const rotateRefreshToken = `-- name: RotateRefreshToken :exec

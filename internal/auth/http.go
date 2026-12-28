@@ -1,12 +1,17 @@
 package auth
 
 import (
+	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 )
 
 type Handler struct {
@@ -18,13 +23,22 @@ func NewHandler(svc *Service, verifier *authn.Verifier) *Handler {
 	return &Handler{svc: svc, verifier: verifier}
 }
 
+// Register adds the routes. Everything is for the gateway, except the lookup of a user by ID:
+// it needs no token, so only the service that sends emails may call it.
 func (h *Handler) Register(mux *http.ServeMux) {
+	public := http.NewServeMux()
+	h.registerPublic(public)
+	mux.Handle("/v1/auth/", mtls.Allow("gateway")(clientip.FromGateway(httpx.Routes(public))))
+	mux.Handle("GET /internal/users/{id}", mtls.Allow("notification")(httpx.HandlerFunc(h.user)))
+}
+
+func (h *Handler) registerPublic(mux *http.ServeMux) {
 	mux.Handle("POST /v1/auth/register", httpx.HandlerFunc(h.registerUser))
 	mux.Handle("POST /v1/auth/login", httpx.HandlerFunc(h.login))
 	mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
 	mux.Handle("POST /v1/auth/refresh", httpx.HandlerFunc(h.refresh))
 	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
-	mux.Handle("GET /internal/users/{id}", httpx.HandlerFunc(h.user))
+	mux.HandleFunc("/", httpx.NotFound)
 }
 
 type (
@@ -38,6 +52,7 @@ type (
 	userResponse struct {
 		ID        uuid.UUID `json:"id"`
 		Email     string    `json:"email"`
+		Roles     []string  `json:"roles"`
 		CreatedAt time.Time `json:"created_at"`
 	}
 	tokenResponse struct {
@@ -69,6 +84,10 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	t, err := h.svc.Login(r.Context(), req.Email, req.Password)
+	if blocked, ok := errors.AsType[*BlockedError](err); ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(blocked.Wait.Seconds()))))
+		return httpx.NewError(http.StatusTooManyRequests, "too_many_attempts", blocked.Error())
+	}
 	if err != nil {
 		return err
 	}
@@ -131,7 +150,7 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) error {
 }
 
 func toUserResponse(u User) userResponse {
-	return userResponse{ID: u.ID, Email: u.Email, CreatedAt: u.CreatedAt}
+	return userResponse{ID: u.ID, Email: u.Email, Roles: u.Roles, CreatedAt: u.CreatedAt}
 }
 
 func writeTokens(w http.ResponseWriter, r *http.Request, t Tokens) {

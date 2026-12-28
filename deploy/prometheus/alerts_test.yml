@@ -16,6 +16,9 @@ tests:
       - {series: 'job_runs_total{service="wallet",name="reconcile",status="failed"}', values: '2x60'}
       - {series: 'job_runs_total{service="wallet",name="reconcile",status="stopped"}', values: '0+1x60'}
       - {series: 'job_overdue_seconds{service="wallet",name="reconcile"}', values: '0x60'}
+      - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet"}', values: '9999999x60'}
+      - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0+1x60'}
+      - {series: 'auth_logins_total{service="auth",result="failed"}', values: '0+100x60'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="approve"}', values: '0+1x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '2x60'}
@@ -32,6 +35,8 @@ tests:
       - {eval_time: 10m, alertname: NewDeadLetters}
       - {eval_time: 10m, alertname: ReviewsExpired}
       - {eval_time: 10m, alertname: VelocityWithoutRedis}
+      - {eval_time: 10m, alertname: CertificateExpiresSoon}
+      - {eval_time: 10m, alertname: PasswordGuessing}
 
   - name: some failing receivers raise nothing
     interval: 15s
@@ -83,6 +88,9 @@ tests:
       - {series: 'reconciliation_discrepancies{service="wallet",instance="a"}', values: '0x30 2x30'}
       - {series: 'reconciliation_discrepancies{service="wallet",instance="b"}', values: '0x30 2x30'}
       - {series: 'job_runs_total{service="wallet",name="reconcile",status="failed"}', values: '0x30 1x30'}
+      - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet",instance="a"}', values: '1209900x60'}
+      - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet",instance="b"}', values: '9999999x60'}
+      - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0+10x60'}
       - {series: 'job_overdue_seconds{service="wallet",name="reconcile"}', values: '0x15 3700+15x45'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '0x30 1x30'}
@@ -143,3 +151,14 @@ tests:
         exp_alerts:
           - exp_labels: {service: wallet, name: reconcile}
             exp_annotations: {summary: "wallet: the reconcile job is 1h 7m 40s late"}
+      - {eval_time: 5m, alertname: CertificateExpiresSoon}
+      - eval_time: 11m
+        alertname: CertificateExpiresSoon
+        exp_alerts:
+          - exp_labels: {service: wallet}
+            exp_annotations: {summary: "wallet: its certificate expires in 13d 23h 54m 0s, see make certs"}
+      - eval_time: 10m
+        alertname: PasswordGuessing
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Someone may be guessing passwords: 400 sign-ins were blocked in 10 minutes"}

@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,13 @@ func (e *Env) Int(key string, def int) int {
 
 func (e *Env) Bool(key string, def bool) bool {
 	return Parse(e, key, def, strconv.ParseBool)
+}
+
+// Retired says that a variable no longer does anything, instead of quietly ignoring it.
+func (e *Env) Retired(key, instead string) {
+	if _, ok := e.get(key); ok {
+		slog.Warn(key+" is no longer used", "instead", instead)
+	}
 }
 
 func (e *Env) get(key string) (string, bool) {

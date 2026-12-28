@@ -10,15 +10,14 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/db"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/fx"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/health"
@@ -26,6 +25,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/jobs"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
@@ -37,6 +37,7 @@ import (
 	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 )
 
 var version = "dev"
@@ -49,6 +50,7 @@ func main() {
 		ProbeAddr:   probeAddr,
 		DatabaseURL: databaseURL,
 		Migrations:  db.Migrations("wallet"),
+		AuditLog:    true,
 		Run: func() error {
 			if cmd.given() {
 				return cmd.run(os.Stdout)
@@ -90,6 +92,7 @@ func run() error {
 
 	pgpool, err := postgres.Open(ctx, postgres.Options{
 		URL:        cfg.DBUrl,
+		OwnerURL:   cfg.OwnerURL,
 		MaxConns:   cfg.DBMaxConns,
 		Migrations: db.Migrations("wallet"),
 		Migrate:    cfg.MigrateOnStart,
@@ -126,15 +129,20 @@ func run() error {
 	}
 	logger.Info("connect to nats", "stream", walletevents.Stream)
 
-	pubKey, err := authn.LoadPublicKey(cfg.PublicKeyFile)
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+	users, err := authn.LoadVerifier(cfg.PublicKeyFile)
 	if err != nil {
 		return fmt.Errorf("load auth public key %w", err)
 	}
-	transferKey, err := authn.LoadPublicKey(cfg.TransferKeyFile)
+	transferTokens, err := authn.LoadVerifier(cfg.TransferKeyFile)
 	if err != nil {
 		return fmt.Errorf("load transfer public key %w", err)
 	}
-	verifier := authn.NewVerifier(pubKey).TrustService(transferKey,
+	verifier := users.TrustService(transferTokens,
 		walletv1.WalletService_PlaceHold_FullMethodName,
 		walletv1.WalletService_CaptureHold_FullMethodName,
 		walletv1.WalletService_ReleaseHold_FullMethodName,
@@ -166,9 +174,7 @@ func run() error {
 	api := http.NewServeMux()
 	wallet.NewHandler(walletSvc, keys).Register(api)
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
-	probes.Register(mux)
-	mux.Handle("GET /metrics", promhttp.Handler())
+	mux.Handle("/v1/", mtls.Allow("gateway")(clientip.FromGateway(verifier.Require(httpx.Routes(api)))))
 	mux.HandleFunc("/", httpx.NotFound)
 
 	workCtx, stopWork := context.WithCancel(context.Background())
@@ -188,21 +194,17 @@ func run() error {
 		work.Wait()
 	}()
 
-	httpSrv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpx.Chain(
-			httpx.Routes(mux),
-			httpx.Observe(),
-			httpx.RequestID,
-			httpx.AccessLog(logger),
-			httpx.Recover(logger),
-		),
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-	}
-
 	grpcSrv := grpcx.NewServer(
 		logger,
+		id.GRPCServer(mtls.Callers{
+			walletv1.WalletService_ServiceDesc.ServiceName:        {"gateway"},
+			walletv1.WalletService_PlaceHold_FullMethodName:       {"transfer"},
+			walletv1.WalletService_CaptureHold_FullMethodName:     {"transfer"},
+			walletv1.WalletService_ReleaseHold_FullMethodName:     {"transfer"},
+			walletv1.WalletService_DescribeWallet_FullMethodName:  {"transfer"},
+			healthpb.Health_ServiceDesc.ServiceName:               {"gateway", "transfer", "ops"},
+			reflectionpb.ServerReflection_ServiceDesc.ServiceName: {"ops"},
+		}),
 		verifier.UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
 	)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(walletSvc, keys))
@@ -215,8 +217,11 @@ func run() error {
 	context.AfterFunc(ctx, healthSrv.Shutdown)
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
-		logger.Info("wallet http listening", "addr", cfg.HTTPAddr)
-		return httpx.Serve(gctx, httpSrv, cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		logger.Info("wallet http listening", "addr", cfg.InternalAddr, "metrics", cfg.HTTPAddr)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(mux, logger), logger), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		logger.Info("wallet grpc listening", "addr", cfg.GRPCAddr)

@@ -36,7 +36,7 @@ func TestWebhooksAreForwarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(Config{
-		AuthURL: target, Webhooks: target, Verifier: authn.NewVerifier(public),
+		Auth: Upstream{target, http.DefaultTransport}, Webhooks: Upstream{target, http.DefaultTransport}, Verifier: authn.NewVerifier(public),
 		Redis: newTestRedis(t, "redis://127.0.0.1:1"), IPLimit: 1, UserLimit: 1, Logger: slog.New(slog.DiscardHandler),
 	})
 

@@ -8,17 +8,17 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
+	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
@@ -74,7 +74,12 @@ func run() error {
 		}
 	}()
 
-	pub, err := authn.LoadPublicKey(cfg.PublicKeyFile)
+	id, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		return err
+	}
+	id.RegisterMetrics()
+	verifier, err := authn.LoadVerifier(cfg.PublicKeyFile)
 	if err != nil {
 		return fmt.Errorf("read auth public key: %w", err)
 	}
@@ -85,6 +90,7 @@ func run() error {
 
 	pool, err := postgres.Open(ctx, postgres.Options{
 		URL:        cfg.DBUrl,
+		OwnerURL:   cfg.OwnerURL,
 		MaxConns:   cfg.DBMaxConns,
 		Migrations: db.Migrations("webhook"),
 		Migrate:    cfg.MigrateOnStart,
@@ -134,30 +140,21 @@ func run() error {
 		health.Require("postgres", pool.Ping),
 		health.Require("nats", natsx.Connected(nc)),
 	)
-	mux := http.NewServeMux()
-	probes.Register(mux)
-	mux.Handle("GET /metrics", promhttp.Handler())
 	api := http.NewServeMux()
 	webhook.NewHandler(svc).Register(api)
 	api.HandleFunc("/", httpx.NotFound)
-	mux.Handle("/v1/", authn.NewVerifier(pub).Require(httpx.Routes(api)))
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", mtls.Allow("gateway")(clientip.FromGateway(verifier.Require(httpx.Routes(api)))))
 	mux.HandleFunc("/", httpx.NotFound)
 
-	srv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: httpx.Chain(httpx.Routes(mux),
-			httpx.Observe(),
-			httpx.RequestID,
-			httpx.AccessLog(logger),
-			httpx.Recover(logger),
-		),
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
-	}
-
-	logger.Info("webhook service listening", "addr", srv.Addr)
+	logger.Info("webhook service listening", "addr", cfg.InternalAddr, "metrics", cfg.HTTPAddr)
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
-	g.Go(func() error { return httpx.Serve(gctx, srv, cfg.ShutdownTimeout) })
+	g.Go(func() error {
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(mux, logger), logger), cfg.ShutdownTimeout)
+	})
 	g.Go(func() error {
 		worker.Run(gctx)
 		return nil
