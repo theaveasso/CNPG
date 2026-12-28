@@ -37,18 +37,21 @@ test-db:
 	-docker compose exec -T postgres createdb -U cnpg wallet_test
 	-docker compose exec -T postgres createdb -U cnpg auth_test
 	-docker compose exec -T postgres createdb -U cnpg transfer_test
+	-docker compose exec -T postgres createdb -U cnpg notification_test
 	@migrate -path db/wallet/migrations -database "$(TEST_DB)/wallet_test?sslmode=disable" up
 	@migrate -path db/auth/migrations -database "$(TEST_DB)/auth_test?sslmode=disable" up
 	@migrate -path db/transfer/migrations -database "$(TEST_DB)/transfer_test?sslmode=disable" up
+	@migrate -path db/notification/migrations -database "$(TEST_DB)/notification_test?sslmode=disable" up
 
 test: export WALLET_TEST_DATABASE_URL = $(TEST_DB)/wallet_test?sslmode=disable
 test: export AUTH_TEST_DATABASE_URL = $(TEST_DB)/auth_test?sslmode=disable
 test: export TRANSFER_TEST_DATABASE_URL = $(TEST_DB)/transfer_test?sslmode=disable
+test: export NOTIFICATION_TEST_DATABASE_URL = $(TEST_DB)/notification_test?sslmode=disable
 test: export GATEWAY_TEST_REDIS_URL = redis://localhost:6379
 test:
 	go test -count=1 ./...
 
-.PHONY: run-gateway run-wallet run-auth run-transfer keys run-eventlog
+.PHONY: run-gateway run-wallet run-auth run-transfer run-notification keys run-eventlog
 
 -include .env
 export
@@ -61,6 +64,9 @@ run-wallet:
 
 run-transfer:
 	go run ./cmd/transfer
+
+run-notification:
+	go run ./cmd/notification
 
 run-eventlog:
 	go run ./cmd/eventlog

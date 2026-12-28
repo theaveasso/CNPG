@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
+	"github.com/theaveasso/cnpg/internal/auth/authevents"
+	"github.com/theaveasso/cnpg/internal/notification"
+	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/natsx"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
+)
+
+var version = "dev"
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "notification:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := loadConfig(config.New(os.LookupEnv))
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+
+	logger := logging.New(os.Stdout, logging.Options{
+		Service: "notification",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+	slog.SetDefault(logger)
+	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := postgres.NewPool(ctx, cfg.DBUrl, int32(cfg.DBMaxConns))
+	if err != nil {
+		return fmt.Errorf("connect to postgres: %w", err)
+	}
+	defer pool.Close()
+
+	mailer, err := notification.NewSMTP(cfg.SMTPAddr, cfg.SMTPFrom, cfg.SMTPUsername, cfg.SMTPPassword)
+	if err != nil {
+		return err
+	}
+	svc := notification.NewService(pool, mailer)
+
+	nc, err := natsx.Connect(cfg.NatsUrl, "notification", logger)
+	if err != nil {
+		return err
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		return fmt.Errorf("jetstream: %w", err)
+	}
+
+	var work sync.WaitGroup
+	defer work.Wait()
+	defer stop()
+	work.Go(func() { svc.SendEmails(ctx) })
+
+	for _, stream := range []jetstream.StreamConfig{
+		authevents.StreamConfig(),
+		walletevents.StreamConfig(),
+		transferevents.StreamConfig(),
+	} {
+		if err := natsx.EnsureStream(ctx, js, stream); err != nil {
+			return err
+		}
+		cc, err := svc.Consume(ctx, js, stream.Name)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			cc.Stop()
+			<-cc.Closed()
+		}()
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+			return
+		}
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
+	})
+
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           httpx.Chain(mux, httpx.RequestID, httpx.Recover(logger)),
+		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+	logger.Info("notification listening", "addr", cfg.HTTPAddr)
+	return httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
+}

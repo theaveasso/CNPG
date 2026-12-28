@@ -16,6 +16,7 @@ type Config struct {
 	LogFormat       string
 	DBURL           string
 	DBMaxConns      int
+	NatsURL         string
 	PrivateKeyFile  string
 	AccessTTL       time.Duration
 	RefreshTTL      time.Duration
@@ -29,6 +30,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DBURL:           env.Required("AUTH_DATABASE_URL"),
 		DBMaxConns:      env.Int("AUTH_DB_MAX_CONNS", 10),
+		NatsURL:         env.Required("AUTH_NATS_URL"),
 		PrivateKeyFile:  env.Required("AUTH_PRIVATE_KEY_FILE"),
 		AccessTTL:       env.Duration("AUTH_ACCESS_TOKEN_TTL", 15*time.Minute),
 		RefreshTTL:      env.Duration("AUTH_REFRESH_TOKEN_TTL", 30*24*time.Hour),

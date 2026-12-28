@@ -38,7 +38,15 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
-	u, err := s.q.CreateUser(ctx, authdb.CreateUserParams{Email: email, PasswordHash: passwordHash})
+	var u authdb.User
+	err := s.inTx(ctx, func(q *authdb.Queries) error {
+		var err error
+		u, err = q.CreateUser(ctx, authdb.CreateUserParams{Email: email, PasswordHash: passwordHash})
+		if err != nil {
+			return err
+		}
+		return enqueueRegistered(ctx, q, u)
+	})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" {
 		return User{}, ErrEmailTaken
 	}

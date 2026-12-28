@@ -10,6 +10,7 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | 20 transfers of $10 race for a $50 wallet | exactly 5 succeed, and the balance never goes below zero |
 | The message broker is down | money still moves, and events go out when it's back |
 | A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
+| The mail server is down | emails wait, and go out when it's back |
 | Redis is down | requests still work, more slowly and without rate limits |
 | A service gets `SIGTERM` | it finishes the requests in progress, then closes its connections |
 
@@ -31,7 +32,11 @@ flowchart TD
     wallet -- "response cache" --> redis
     wdb -- "outbox relay" --> nats["NATS JetStream"]
     tdb -- "outbox relay" --> nats
+    adb -- "outbox relay" --> nats
     nats --> log["eventlog"]
+    nats --> note["Notification :8084"]
+    note --> ndb[("Postgres: notification")]
+    note -- "SMTP" --> mail["Mailpit"]
 ```
 
 | Service | Job |
@@ -40,7 +45,8 @@ flowchart TD
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
 | **wallet** | The ledger, holds, idempotency and events |
 | **transfer** | Moves money between wallets as a saga: hold, then capture or release |
-| **eventlog** | A small durable consumer that prints wallet and transfer events |
+| **notification** | Emails users about deposits and transfers, once per event |
+| **eventlog** | A small durable consumer that prints every event |
 
 ## What's inside
 
@@ -78,6 +84,7 @@ make keys
 make migrate-up SERVICE=wallet
 make migrate-up SERVICE=auth
 make migrate-up SERVICE=transfer
+make migrate-up SERVICE=notification
 ```
 
 Then start each of these in its own terminal, in this order:
@@ -86,6 +93,7 @@ Then start each of these in its own terminal, in this order:
 make run-auth
 make run-wallet
 make run-transfer
+make run-notification
 make run-gateway
 make run-eventlog
 ```
@@ -127,6 +135,8 @@ The `eventlog` terminal shows one deposit, not ten:
 #11 07:03:36 wallet.deposit.completed.v1 about b7cc4296-d9c5-4b8c-8796-615cfa40b295 (delivery 1)
 ```
 
+The emails are in your browser at http://localhost:8025. Mailpit catches them all, so nothing reaches real people.
+
 ## API
 
 | Method and path | What it does | Needs |
@@ -150,6 +160,7 @@ cmd/                 one small main per program
 internal/
   auth/              accounts, passwords, tokens
   gateway/           routes, proxy, rate limits, CORS
+  notification/      address book, email queue and SMTP sender
   transfer/          the transfer saga, its worker and gRPC server
   wallet/            ledger, holds, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
