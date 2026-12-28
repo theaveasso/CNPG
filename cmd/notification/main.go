@@ -100,6 +100,11 @@ func run(replay bool) error {
 		return fmt.Errorf("jetstream: %w", err)
 	}
 
+	for _, stream := range []jetstream.StreamConfig{transferevents.StreamConfig(), walletevents.StreamConfig()} {
+		if err := natsx.EnsureStream(ctx, js, stream); err != nil {
+			return err
+		}
+	}
 	for stream, subject := range map[string]string{
 		transferevents.Stream: "transfer.>",
 		walletevents.Stream:   walletevents.TransferCompleted,

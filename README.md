@@ -89,16 +89,13 @@ make migrate-up SERVICE=transfer
 make migrate-up SERVICE=notification
 ```
 
-Then start each of these in its own terminal, in this order:
+Then start every service. Ctrl+C stops them all:
 
 ```bash
-make run-auth
-make run-wallet
-make run-transfer
-make run-notification
-make run-gateway
-make run-eventlog
+make run-all
 ```
+
+To watch the events too, run `make run-eventlog` in a second terminal. `make run-wallet` and the others start one service each.
 
 ## Try it
 
@@ -148,7 +145,7 @@ The emails are in your browser at http://localhost:8025. Mailpit catches them al
 | http://localhost:9090 | Prometheus: the raw metrics |
 | http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, unsent emails |
 
-`sh scripts/traffic.sh` sends steady requests, so the charts have something to show. The Go services must be running with `make run-...`, or Jaeger stays empty. Every log line in a request has a `trace_id` you can paste into Jaeger.
+`sh scripts/traffic.sh` sends steady requests, so the charts have something to show. The Go services must be running with `make run-all`, or Jaeger stays empty. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
 ## API
 

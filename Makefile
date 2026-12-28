@@ -57,13 +57,17 @@ test:
 test-alerts:
 	@docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
 
-.PHONY: run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
+.PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
 
 -include .env
 export
 
 # Send traces to Jaeger. Tests never do.
 run-%: export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4318
+
+# Every service in one terminal. Ctrl+C stops them all.
+run-all:
+	@$(MAKE) -j5 run-auth run-wallet run-transfer run-notification run-gateway
 
 run-gateway:
 	go run ./cmd/gateway
