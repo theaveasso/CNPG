@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	transferv1 "github.com/theaveasso/cnpg/gen/transfer/v1"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
-	"github.com/theaveasso/cnpg/internal/auth"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
@@ -66,11 +65,21 @@ func TestTransferThroughServices(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	signer := auth.NewSigner(key, time.Minute)
+	signer := authn.NewSigner(key, time.Minute)
 	verifier := authn.NewVerifier(signer.PublicKey())
 	wallets := wallet.NewService(wallet.NewStore(walletPool))
 
-	walletDial := serveRPC(t, verifier, func(s *grpc.Server) {
+	_, serviceKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	service := authn.NewSigner(serviceKey, time.Minute)
+	walletVerifier := verifier.TrustService(service.PublicKey(),
+		walletv1.WalletService_PlaceHold_FullMethodName,
+		walletv1.WalletService_CaptureHold_FullMethodName,
+		walletv1.WalletService_ReleaseHold_FullMethodName,
+	)
+	walletDial := serveRPC(t, walletVerifier, func(s *grpc.Server) {
 		walletv1.RegisterWalletServiceServer(s, wallet.NewGRPCServer(wallets, nil))
 	})
 	walletClient, err := walletclient.New("passthrough:///wallet", 5*time.Second, walletDial)
@@ -79,7 +88,7 @@ func TestTransferThroughServices(t *testing.T) {
 	}
 	t.Cleanup(func() { walletClient.Close() })
 	transferDial := serveRPC(t, verifier, func(s *grpc.Server) {
-		transferv1.RegisterTransferServiceServer(s, transfer.NewGRPCServer(transfer.NewService(transferPool, walletClient)))
+		transferv1.RegisterTransferServiceServer(s, transfer.NewGRPCServer(transfer.NewService(transferPool, walletClient, service)))
 	})
 	transferClient, err := transferclient.New("passthrough:///transfer", 10*time.Second, transferDial)
 	if err != nil {

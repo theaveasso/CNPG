@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
-	"github.com/theaveasso/cnpg/internal/auth"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
@@ -22,7 +21,7 @@ import (
 
 type holdAPI struct {
 	*walletclient.Client
-	signer *auth.Signer
+	signer *authn.Signer
 }
 
 func newHoldAPI(t *testing.T, svc *Service) holdAPI {
@@ -31,7 +30,7 @@ func newHoldAPI(t *testing.T, svc *Service) holdAPI {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	signer := auth.NewSigner(key, time.Minute)
+	signer := authn.NewSigner(key, time.Minute)
 	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), authn.NewVerifier(signer.PublicKey()).UnaryInterceptor())
 	walletv1.RegisterWalletServiceServer(srv, NewGRPCServer(svc, nil))
 	lis := bufconn.Listen(1 << 20)

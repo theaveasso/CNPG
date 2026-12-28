@@ -42,12 +42,12 @@ func main() {
 	}
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
-	key, err := auth.LoadPrivateKey(cfg.PrivateKeyFile)
+	key, err := authn.LoadPrivateKey(cfg.PrivateKeyFile)
 	if err != nil {
 		logger.Error("load signing key", "err", err)
 		os.Exit(1)
 	}
-	signer := auth.NewSigner(key, cfg.AccessTTL)
+	signer := authn.NewSigner(key, cfg.AccessTTL)
 	logger.Info("signing key loaded", "key_id", authn.KeyID(signer.PublicKey()))
 
 	svc, err := auth.NewService(auth.NewStore(pool), signer, cfg.RefreshTTL)

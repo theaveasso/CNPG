@@ -20,6 +20,7 @@ type Config struct {
 	RedisUrl        string
 	NatsUrl         string
 	PublicKeyFile   string
+	TransferKeyFile string
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -34,6 +35,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		NatsUrl:         env.Required("WALLET_NATS_URL"),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
+		TransferKeyFile: env.Required("WALLET_TRANSFER_PUBLIC_KEY_FILE"),
 	}
 
 	format := "text"

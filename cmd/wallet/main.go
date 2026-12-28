@@ -90,7 +90,15 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("load auth public key %w", err)
 	}
-	verifier := authn.NewVerifier(pubKey)
+	transferKey, err := authn.LoadPublicKey(cfg.TransferKeyFile)
+	if err != nil {
+		return fmt.Errorf("load transfer public key %w", err)
+	}
+	verifier := authn.NewVerifier(pubKey).TrustService(transferKey,
+		walletv1.WalletService_PlaceHold_FullMethodName,
+		walletv1.WalletService_CaptureHold_FullMethodName,
+		walletv1.WalletService_ReleaseHold_FullMethodName,
+	)
 
 	walletSvc := wallet.NewService(wallet.NewStore(pgpool))
 	keys := idempotency.NewStore(pgpool, rdb)

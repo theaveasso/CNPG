@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type TransferStatus string
@@ -54,6 +55,15 @@ func (ns NullTransferStatus) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.TransferStatus), nil
+}
+
+type Outbox struct {
+	Seq         int64
+	EventID     uuid.UUID
+	Subject     string
+	Payload     []byte
+	CreatedAt   time.Time
+	PublishedAt pgtype.Timestamptz
 }
 
 type Transfer struct {

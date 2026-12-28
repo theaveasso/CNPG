@@ -2,15 +2,18 @@ package transfer
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
@@ -126,6 +129,15 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+func newSigner(t *testing.T) *authn.Signer {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	return authn.NewSigner(key, time.Minute)
+}
+
 func newRequest(amount int64) Request {
 	return Request{From: uuid.NewString(), To: uuid.NewString(), Amount: amount, Currency: "USD"}
 }
@@ -152,7 +164,7 @@ func TestCreate(t *testing.T) {
 			t.Parallel()
 			w := newFakeWallet(1000)
 			w.bobClosed = tt.bobClosed
-			svc := NewService(pool, w)
+			svc := NewService(pool, w, newSigner(t))
 			owner, req := uuid.New(), newRequest(tt.amount)
 
 			for range 2 {
@@ -193,7 +205,7 @@ func TestCreateResumesAfterFault(t *testing.T) {
 			t.Parallel()
 			w := newFakeWallet(1000)
 			w.fault, w.bobClosed = tt.fault, tt.bobClosed
-			svc := NewService(pool, w)
+			svc := NewService(pool, w, newSigner(t))
 			owner, req := uuid.New(), newRequest(300)
 
 			if _, err := svc.Create(t.Context(), owner, "key-1", req); status.Code(err) != codes.Unavailable {
@@ -215,7 +227,7 @@ func TestCreateResumesAfterFault(t *testing.T) {
 func TestCreateSameKeyConcurrent(t *testing.T) {
 	t.Parallel()
 	w := newFakeWallet(1000)
-	svc := NewService(newTestPool(t), w)
+	svc := NewService(newTestPool(t), w, newSigner(t))
 	owner, req := uuid.New(), newRequest(300)
 
 	var wg sync.WaitGroup
@@ -233,7 +245,7 @@ func TestCreateSameKeyConcurrent(t *testing.T) {
 func TestCreateKeys(t *testing.T) {
 	t.Parallel()
 	w := newFakeWallet(1000)
-	svc := NewService(newTestPool(t), w)
+	svc := NewService(newTestPool(t), w, newSigner(t))
 	owner, req := uuid.New(), newRequest(300)
 	if _, err := svc.Create(t.Context(), owner, "key-1", req); err != nil {
 		t.Fatalf("create: %v", err)
@@ -257,7 +269,7 @@ func TestCreateKeys(t *testing.T) {
 
 func TestCreateInvalid(t *testing.T) {
 	t.Parallel()
-	svc := NewService(newTestPool(t), newFakeWallet(1000))
+	svc := NewService(newTestPool(t), newFakeWallet(1000), newSigner(t))
 	from, to := uuid.NewString(), uuid.NewString()
 
 	tests := []struct {

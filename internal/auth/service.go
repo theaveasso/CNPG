@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
 )
 
 const (
@@ -30,12 +31,12 @@ type Tokens struct {
 
 type Service struct {
 	store      *Store
-	signer     *Signer
+	signer     *authn.Signer
 	refreshTTL time.Duration
 	dummyHash  string
 }
 
-func NewService(store *Store, signer *Signer, refreshTTL time.Duration) (*Service, error) {
+func NewService(store *Store, signer *authn.Signer, refreshTTL time.Duration) (*Service, error) {
 	dummyHash, err := hashPassword(context.Background(), rand.Text())
 	if err != nil {
 		return nil, fmt.Errorf("auth: dummy hash: %w", err)
@@ -109,7 +110,7 @@ func (s *Service) tokens(userID uuid.UUID, refresh string, now time.Time) (Token
 	if err != nil {
 		return Tokens{}, err
 	}
-	return Tokens{Access: access, Refresh: refresh, ExpiresIn: s.signer.ttl}, nil
+	return Tokens{Access: access, Refresh: refresh, ExpiresIn: s.signer.TTL()}, nil
 }
 
 func checkEmail(email string, v *apperr.ValidationError) {

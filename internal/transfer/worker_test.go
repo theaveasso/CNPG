@@ -1,0 +1,95 @@
+package transfer
+
+import (
+	"context"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
+	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+		t.Fatalf("exec: %v", err)
+	}
+}
+
+func getTransfer(t *testing.T, svc *Service, owner uuid.UUID) Transfer {
+	t.Helper()
+	tr, err := svc.q.GetTransferByKey(t.Context(), transferdb.GetTransferByKeyParams{OwnerID: owner, IdempotencyKey: "key-1"})
+	if err != nil {
+		t.Fatalf("get transfer: %v", err)
+	}
+	return tr
+}
+
+func countEvents(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) int {
+	t.Helper()
+	var n int
+	err := pool.QueryRow(t.Context(),
+		`SELECT count(*) FROM outbox WHERE subject = $1 AND payload->>'aggregate_id' = $2`,
+		transferevents.TransferCompleted, id.String()).Scan(&n)
+	if err != nil {
+		t.Fatalf("count events: %v", err)
+	}
+	return n
+}
+
+func TestRecover(t *testing.T) {
+	t.Parallel()
+	pool := newTestPool(t)
+	exec(t, pool, `DELETE FROM transfers WHERE status IN ('pending', 'held') AND locked_until < now() - interval '30 seconds'`)
+
+	const abandoned, recent, leased = "now() - interval '1 hour'", "now()", "now() + interval '1 minute'"
+	tests := []struct {
+		name      string
+		fault     fault
+		bobClosed bool
+		lockedAt  string
+		status    Status
+		alice     int64
+		bob       int64
+		events    int
+	}{
+		{"hold never arrives", fault{"place", false}, false, abandoned, StatusCompleted, 700, 300, 1},
+		{"hold answer is lost", fault{"place", true}, false, abandoned, StatusCompleted, 700, 300, 1},
+		{"capture never arrives", fault{"capture", false}, false, abandoned, StatusCompleted, 700, 300, 1},
+		{"capture answer is lost", fault{"capture", true}, false, abandoned, StatusCompleted, 700, 300, 1},
+		{"release answer is lost", fault{"release", true}, true, abandoned, StatusFailed, 1000, 0, 0},
+		{"too recent", fault{"capture", false}, false, recent, StatusHeld, 700, 0, 0},
+		{"someone is working on it", fault{"capture", false}, false, leased, StatusHeld, 700, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newFakeWallet(1000)
+			w.fault, w.bobClosed = tt.fault, tt.bobClosed
+			svc := NewService(pool, w, newSigner(t))
+			owner := uuid.New()
+			t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM transfers WHERE owner_id = $1`, owner) })
+			if _, err := svc.Create(t.Context(), owner, "key-1", newRequest(300)); status.Code(err) != codes.Unavailable {
+				t.Fatalf("err = %v, want unavailable", err)
+			}
+			w.fault = fault{}
+			exec(t, pool, `UPDATE transfers SET locked_until = `+tt.lockedAt+` WHERE owner_id = $1`, owner)
+
+			for range 2 {
+				if err := svc.recoverBatch(t.Context()); err != nil {
+					t.Fatalf("recover: %v", err)
+				}
+			}
+			tr := getTransfer(t, svc, owner)
+			if tr.Status != tt.status {
+				t.Errorf("status = %s, want %s", tr.Status, tt.status)
+			}
+			w.want(t, tt.alice, tt.bob)
+			if n := countEvents(t, pool, tr.ID); n != tt.events {
+				t.Errorf("%d completed events, want %d", n, tt.events)
+			}
+		})
+	}
+}

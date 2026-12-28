@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -24,12 +26,26 @@ func (s *Service) run(ctx context.Context, t Transfer) (Transfer, error) {
 		if err != nil {
 			return Transfer{}, fmt.Errorf("transfer %s is %s: %w", t.ID, t.Status, err)
 		}
-		t, err = s.q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})
+		t, err = s.move(ctx, t, next, reason)
 		if err != nil {
 			return Transfer{}, fmt.Errorf("move transfer to %s: %w", next, err)
 		}
 	}
 	return t, nil
+}
+
+func (s *Service) move(ctx context.Context, t Transfer, next Status, reason string) (Transfer, error) {
+	var moved Transfer
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		var err error
+		moved, err = q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})
+		if err != nil || next != StatusCompleted {
+			return err
+		}
+		return enqueueCompleted(ctx, q, moved)
+	})
+	return moved, err
 }
 
 func (s *Service) step(ctx context.Context, t Transfer) (next Status, reason string, err error) {

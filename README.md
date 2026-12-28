@@ -9,6 +9,7 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | The same deposit arrives 10 times at once | the money arrives once, and the rest get the saved response |
 | 20 transfers of $10 race for a $50 wallet | exactly 5 succeed, and the balance never goes below zero |
 | The message broker is down | money still moves, and events go out when it's back |
+| A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
 | Redis is down | requests still work, more slowly and without rate limits |
 | A service gets `SIGTERM` | it finishes the requests in progress, then closes its connections |
 
@@ -29,6 +30,7 @@ flowchart TD
     wallet -- "ledger, idempotency keys, outbox" --> wdb[("Postgres: wallet")]
     wallet -- "response cache" --> redis
     wdb -- "outbox relay" --> nats["NATS JetStream"]
+    tdb -- "outbox relay" --> nats
     nats --> log["eventlog"]
 ```
 
@@ -38,7 +40,7 @@ flowchart TD
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
 | **wallet** | The ledger, holds, idempotency and events |
 | **transfer** | Moves money between wallets as a saga: hold, then capture or release |
-| **eventlog** | A small durable consumer that prints wallet events |
+| **eventlog** | A small durable consumer that prints wallet and transfer events |
 
 ## What's inside
 
@@ -148,7 +150,8 @@ cmd/                 one small main per program
 internal/
   auth/              accounts, passwords, tokens
   gateway/           routes, proxy, rate limits, CORS
-  wallet/            ledger, transfers, REST and gRPC servers
+  transfer/          the transfer saga, its worker and gRPC server
+  wallet/            ledger, holds, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
   platform/          shared pieces: errors, logging, idempotency, outbox, ...

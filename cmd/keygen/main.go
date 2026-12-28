@@ -10,20 +10,26 @@ import (
 	"path/filepath"
 )
 
-const (
-	dir         = "secrets"
-	privateFile = "auth_ed25519.pem"
-	publicFile  = "auth_ed25519.pub.pem"
-)
+const dir = "secrets"
+
+var services = []string{"auth", "transfer"}
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "keygen:", err)
-		os.Exit(1)
+	for _, service := range services {
+		if err := generate(service); err != nil {
+			fmt.Fprintln(os.Stderr, "keygen:", err)
+			os.Exit(1)
+		}
 	}
 }
 
-func run() error {
+func generate(service string) error {
+	privateFile, publicFile := service+"_ed25519.pem", service+"_ed25519.pub.pem"
+	if _, err := os.Stat(filepath.Join(dir, privateFile)); err == nil {
+		fmt.Println("kept", filepath.Join(dir, privateFile))
+		return nil
+	}
+
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err

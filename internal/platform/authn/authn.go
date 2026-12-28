@@ -34,6 +34,13 @@ type Verifier struct {
 	key    ed25519.PublicKey
 	keyID  string
 	parser *jwt.Parser
+
+	services []trustedService
+}
+
+type trustedService struct {
+	verifier *Verifier
+	methods  []string
 }
 
 func NewVerifier(key ed25519.PublicKey) *Verifier {

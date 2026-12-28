@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/theaveasso/cnpg/internal/platform/events"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
+	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
@@ -39,17 +40,28 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	consumer, err := js.CreateOrUpdateConsumer(ctx, walletevents.Stream, jetstream.ConsumerConfig{
+	for _, stream := range []string{walletevents.Stream, transferevents.Stream} {
+		cc, err := follow(ctx, js, stream, logger)
+		if err != nil {
+			return fmt.Errorf("%s events: %w", stream, err)
+		}
+		defer cc.Stop()
+	}
+	<-ctx.Done()
+	return nil
+}
+
+func follow(ctx context.Context, js jetstream.JetStream, stream string, logger *slog.Logger) (jetstream.ConsumeContext, error) {
+	consumer, err := js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
 		Durable:       "eventlog",
-		Description:   "prints wallet events, for development",
-		FilterSubject: "wallet.>",
+		Description:   "prints events, for development",
 		DeliverPolicy: jetstream.DeliverAllPolicy,
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       30 * time.Second,
 		MaxDeliver:    5,
 	})
 	if err != nil {
-		return fmt.Errorf("consumer: %w", err)
+		return nil, fmt.Errorf("consumer: %w", err)
 	}
 
 	cc, err := consumer.Consume(func(msg jetstream.Msg) {
@@ -68,10 +80,8 @@ func run(logger *slog.Logger) error {
 		msg.Ack()
 	})
 	if err != nil {
-		return fmt.Errorf("consume: %w", err)
+		return nil, fmt.Errorf("consume: %w", err)
 	}
-	logger.Info("waiting for wallet events", "consumer", "eventlog")
-	<-ctx.Done()
-	cc.Stop()
-	return nil
+	logger.Info("waiting for events", "stream", stream)
+	return cc, nil
 }

@@ -102,6 +102,39 @@ func (q *Queries) GetTransferByKey(ctx context.Context, arg GetTransferByKeyPara
 	return i, err
 }
 
+const listUnfinished = `-- name: ListUnfinished :many
+SELECT id FROM transfers
+WHERE status IN ('pending', 'held')
+    AND locked_until <= now() - make_interval(secs => $1)
+ORDER BY locked_until
+LIMIT $2
+`
+
+type ListUnfinishedParams struct {
+	IdleSeconds float64
+	BatchSize   int32
+}
+
+func (q *Queries) ListUnfinished(ctx context.Context, arg ListUnfinishedParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listUnfinished, arg.IdleSeconds, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveTransfer = `-- name: MoveTransfer :one
 UPDATE transfers
 SET status = $1, failure_code = $2, updated_at = now()

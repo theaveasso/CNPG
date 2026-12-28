@@ -2,10 +2,12 @@ package authn
 
 import (
 	"context"
+	"crypto/ed25519"
 	"log/slog"
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
@@ -27,7 +29,7 @@ func (v *Verifier) UnaryInterceptor(public ...string) grpc.UnaryServerIntercepto
 		if !ok {
 			return nil, ErrMissingToken
 		}
-		id, err := v.Verify(token)
+		id, err := v.verifyRPC(token, info.FullMethod)
 		if err != nil {
 			slog.InfoContext(ctx, "access token refused", "err", err)
 			return nil, ErrInvalidToken
@@ -40,9 +42,24 @@ func WithToken(ctx context.Context, token string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, authMetadataKey, "Bearer "+token)
 }
 
-func ForwardToken(ctx context.Context) context.Context {
-	for _, v := range metadata.ValueFromIncomingContext(ctx, authMetadataKey) {
-		ctx = metadata.AppendToOutgoingContext(ctx, authMetadataKey, v)
+func (v *Verifier) TrustService(key ed25519.PublicKey, methods ...string) *Verifier {
+	trusting := *v
+	trusting.services = append(slices.Clone(v.services), trustedService{verifier: NewVerifier(key), methods: methods})
+	return &trusting
+}
+
+func (v *Verifier) verifyRPC(token, method string) (uuid.UUID, error) {
+	id, err := v.Verify(token)
+	if err == nil {
+		return id, nil
 	}
-	return ctx
+	for _, s := range v.services {
+		if !slices.Contains(s.methods, method) {
+			continue
+		}
+		if id, err := s.verifier.Verify(token); err == nil {
+			return id, nil
+		}
+	}
+	return uuid.Nil, err
 }

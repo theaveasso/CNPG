@@ -23,3 +23,10 @@ RETURNING *;
 UPDATE transfers
 SET locked_until = now()
 WHERE id = @id;
+
+-- name: ListUnfinished :many
+SELECT id FROM transfers
+WHERE status IN ('pending', 'held')
+    AND locked_until <= now() - make_interval(secs => @idle_seconds)
+ORDER BY locked_until
+LIMIT @batch_size;

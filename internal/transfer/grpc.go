@@ -23,7 +23,7 @@ func (s *GRPCServer) CreateTransfer(ctx context.Context, req *transferv1.CreateT
 	if !ok {
 		return nil, authn.ErrMissingToken
 	}
-	t, err := s.svc.Create(authn.ForwardToken(ctx), user, req.GetIdempotencyKey(), Request{
+	t, err := s.svc.Create(ctx, user, req.GetIdempotencyKey(), Request{
 		From:     req.GetFromWalletId(),
 		To:       req.GetToWalletId(),
 		Amount:   req.GetAmount().GetAmountMinor(),

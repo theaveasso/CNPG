@@ -17,7 +17,9 @@ type Config struct {
 	DBUrl           string
 	DBMaxConns      int
 	WalletAddr      string
+	NatsUrl         string
 	PublicKeyFile   string
+	PrivateKeyFile  string
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -30,6 +32,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		DBMaxConns:      env.Int("TRANSFER_DB_MAX_CONNS", 10),
 		WalletAddr:      env.String("TRANSFER_WALLET_ADDR", "dns:///localhost:9081"),
 		PublicKeyFile:   env.Required("TRANSFER_AUTH_PUBLIC_KEY_FILE"),
+		PrivateKeyFile:  env.Required("TRANSFER_PRIVATE_KEY_FILE"),
+		NatsUrl:         env.Required("TRANSFER_NATS_URL"),
 	}
 
 	format := "text"

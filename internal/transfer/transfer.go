@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 )
@@ -23,6 +24,7 @@ const (
 	StatusFailed    = transferdb.TransferStatusFailed
 
 	leaseSeconds  = 60
+	runTimeout    = 30 * time.Second
 	unlockTimeout = 5 * time.Second
 	maxKeyLength  = 255
 )
@@ -42,12 +44,14 @@ type Request struct {
 }
 
 type Service struct {
+	pool   *pgxpool.Pool
 	q      *transferdb.Queries
 	wallet Wallet
+	signer *authn.Signer
 }
 
-func NewService(pool *pgxpool.Pool, wallet Wallet) *Service {
-	return &Service{q: transferdb.New(pool), wallet: wallet}
+func NewService(pool *pgxpool.Pool, wallet Wallet, signer *authn.Signer) *Service {
+	return &Service{pool: pool, q: transferdb.New(pool), wallet: wallet, signer: signer}
 }
 
 func (s *Service) Create(ctx context.Context, owner uuid.UUID, key string, req Request) (Transfer, error) {
@@ -93,6 +97,13 @@ func (s *Service) resume(ctx context.Context, id uuid.UUID) (Transfer, error) {
 		return Transfer{}, fmt.Errorf("claim transfer %s: %w", id, err)
 	}
 	defer s.unlock(ctx, id)
+
+	token, err := s.signer.Sign(t.OwnerID, time.Now())
+	if err != nil {
+		return Transfer{}, err
+	}
+	ctx, cancel := context.WithTimeout(authn.WithToken(ctx, token), runTimeout)
+	defer cancel()
 	return s.run(ctx, t)
 }
 
