@@ -78,6 +78,30 @@ func (s *GRPCServer) CreateWallet(ctx context.Context, req *walletv1.CreateWalle
 	return &walletv1.CreateWalletResponse{Wallet: toProtoWallet(acc)}, nil
 }
 
+func (s *GRPCServer) PlaceHold(ctx context.Context, req *walletv1.PlaceHoldRequest) (*walletv1.PlaceHoldResponse, error) {
+	h, err := s.svc.As(caller(ctx)).PlaceHold(ctx, req.GetHoldId(), req.GetWalletId(), fromProtoMoney(req.GetAmount()), req.GetTtlSeconds())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.PlaceHoldResponse{Hold: toProtoHold(h)}, nil
+}
+
+func (s *GRPCServer) CaptureHold(ctx context.Context, req *walletv1.CaptureHoldRequest) (*walletv1.CaptureHoldResponse, error) {
+	h, err := s.svc.As(caller(ctx)).CaptureHold(ctx, req.GetHoldId(), req.GetToWalletId())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.CaptureHoldResponse{Hold: toProtoHold(h)}, nil
+}
+
+func (s *GRPCServer) ReleaseHold(ctx context.Context, req *walletv1.ReleaseHoldRequest) (*walletv1.ReleaseHoldResponse, error) {
+	h, err := s.svc.As(caller(ctx)).ReleaseHold(ctx, req.GetHoldId())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.ReleaseHoldResponse{Hold: toProtoHold(h)}, nil
+}
+
 func toProtoWallet(acc Account) *walletv1.Wallet {
 	w := &walletv1.Wallet{
 		Id:         acc.ID.String(),
@@ -138,6 +162,33 @@ func toProtoDeposit(d Transaction, wid string, amount Money) *walletv1.DepositRe
 		WalletId:      wid,
 		Amount:        toProtoMoney(amount),
 		CreateTime:    timestamppb.New(d.Transaction.CreatedAt),
+	}
+}
+
+func toProtoHold(h Hold) *walletv1.Hold {
+	out := &walletv1.Hold{
+		Id:         h.ID.String(),
+		WalletId:   h.WalletID.String(),
+		Amount:     toProtoMoney(Money{Amount: h.Amount, Currency: h.Currency}),
+		Status:     toProtoHoldStatus(h.Status),
+		CreateTime: timestamppb.New(h.CreatedAt),
+	}
+	if h.ExpiresAt.Valid {
+		out.ExpireTime = timestamppb.New(h.ExpiresAt.Time)
+	}
+	return out
+}
+
+func toProtoHoldStatus(s HoldStatus) walletv1.HoldStatus {
+	switch s {
+	case HoldStatusHeld:
+		return walletv1.HoldStatus_HOLD_STATUS_HELD
+	case HoldStatusCaptured:
+		return walletv1.HoldStatus_HOLD_STATUS_CAPTURED
+	case HoldStatusReleased:
+		return walletv1.HoldStatus_HOLD_STATUS_RELEASED
+	default:
+		return walletv1.HoldStatus_HOLD_STATUS_UNSPECIFIED
 	}
 }
 
