@@ -12,8 +12,6 @@ service WalletService {
 
     rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
 
-    rpc Transfer(TransferRequest) returns (TransferResponse);
-
     rpc Deposit(DepositRequest) returns (DepositResponse);
 
     rpc CreateWallet(CreateWalletRequest) returns (CreateWalletResponse);
@@ -50,21 +48,6 @@ message GetBalanceRequest {
 message GetBalanceResponse {
     string wallet_id = 1;
     Money balance = 2;
-}
-
-message TransferRequest {
-    string idempotency_key = 1;
-    string from_wallet_id = 2;
-    string to_wallet_id = 3;
-    Money amount = 4;
-}
-
-message TransferResponse {
-    string transaction_id = 1;
-    string from_wallet_id = 2;
-    string to_wallet_id = 3;
-    Money amount = 4;
-    google.protobuf.Timestamp create_time = 5;
 }
 
 message DepositRequest {
@@ -126,6 +109,7 @@ message Hold {
     Money amount = 3;
     HoldStatus status = 4;
     google.protobuf.Timestamp create_time = 5;
+    google.protobuf.Timestamp expire_time = 6;
 }
 
 message PlaceHoldRequest {
@@ -133,6 +117,8 @@ message PlaceHoldRequest {
     string wallet_id = 2;
     Money amount = 3;
 
+    // How long the hold lasts. 0 means until it is captured or released.
+    int64 ttl_seconds = 4;
 }
 message PlaceHoldResponse {
     Hold hold = 1;

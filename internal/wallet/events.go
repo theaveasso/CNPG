@@ -41,12 +41,3 @@ func eventDeposit(t Transaction, acc Account, amount Money) walletevents.Deposit
 		Amount:        amount.Amount,
 	}
 }
-
-func eventTransfer(t Transaction, from, to Account, amount int64) walletevents.Transfer {
-	return walletevents.Transfer{
-		TransactionID: t.Transaction.ID,
-		From:          eventWallet(from),
-		To:            eventWallet(to),
-		Amount:        amount,
-	}
-}

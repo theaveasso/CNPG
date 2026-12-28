@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -32,14 +31,6 @@ type Service struct {
 type EntryPage struct {
 	Entries    []Entry
 	NextCursor string
-}
-
-type Transfer struct {
-	TransactionID uuid.UUID
-	From          uuid.UUID
-	To            uuid.UUID
-	Amount        Money
-	CreatedAt     time.Time
 }
 
 func NewService(store *Store) *Service {
@@ -168,46 +159,6 @@ func (s *Service) ListEntries(ctx context.Context, id, cursor string, limit int)
 		page.NextCursor = encodeCursor(entries[limit-1].ID)
 	}
 	return page, nil
-}
-
-func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Money) (Transfer, error) {
-	var v apperr.ValidationError
-	checkAmount(amount, &v)
-	checkCurrency(amount.Currency, &v)
-	from, err := s.walletField(ctx, "from", fromID, &v)
-	if err != nil {
-		return Transfer{}, err
-	}
-	to, err := s.anyone().walletField(ctx, "to", toID, &v)
-	if err != nil {
-		return Transfer{}, err
-	}
-	if from.ID != uuid.Nil && to.ID != uuid.Nil {
-		switch {
-		case from.ID == to.ID:
-			v.Add("to", "must be a different wallet")
-		case from.Currency != to.Currency:
-			v.Add("to", "must be a "+from.Currency+" wallet, like from")
-		case amount.Currency != from.Currency:
-			v.Add("currency", "must match the wallets' currency, "+from.Currency)
-		}
-	}
-	if err := v.Err(); err != nil {
-		return Transfer{}, err
-	}
-
-	tx, err := s.store.Transfer(ctx, from, to, amount)
-	if err != nil {
-		return Transfer{}, err
-	}
-
-	return Transfer{
-		TransactionID: tx.ID,
-		From:          from.ID,
-		To:            to.ID,
-		Amount:        amount,
-		CreatedAt:     tx.CreatedAt,
-	}, nil
 }
 
 func encodeCursor(id int64) string {

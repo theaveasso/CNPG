@@ -211,6 +211,7 @@ type Hold struct {
 	SettleTxID *uuid.UUID         `json:"settle_tx_id"`
 	CreatedAt  time.Time          `json:"created_at"`
 	SettledAt  pgtype.Timestamptz `json:"settled_at"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
 }
 
 // Append-only. Groups entries that must balance to zero per currency.

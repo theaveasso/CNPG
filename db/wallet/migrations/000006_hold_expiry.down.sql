@@ -1,0 +1,6 @@
+BEGIN;
+
+DROP INDEX IF EXISTS holds_expiring_idx;
+ALTER TABLE holds DROP COLUMN IF EXISTS expires_at;
+
+COMMIT;

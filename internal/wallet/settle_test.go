@@ -30,7 +30,7 @@ func TestSettleHold(t *testing.T) {
 			bob, to := newHoldWallet(t, store, 0)
 			_, carol := newHoldWallet(t, store, 0)
 			id := uuid.New()
-			if _, err := store.PlaceHold(ctx, id, from, usd(300)); err != nil {
+			if _, err := store.PlaceHold(ctx, id, from, usd(300), 0); err != nil {
 				t.Fatalf("place hold: %v", err)
 			}
 			capture := func() (Hold, error) { return store.CaptureHold(ctx, id, to) }
@@ -74,7 +74,7 @@ func TestSettleHoldCaptureRacesRelease(t *testing.T) {
 	alice, from := newHoldWallet(t, store, 1000)
 	bob, to := newHoldWallet(t, store, 0)
 	id := uuid.New()
-	if _, err := store.PlaceHold(ctx, id, from, usd(300)); err != nil {
+	if _, err := store.PlaceHold(ctx, id, from, usd(300), 0); err != nil {
 		t.Fatalf("place hold: %v", err)
 	}
 

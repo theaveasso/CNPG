@@ -14,6 +14,7 @@ import (
 var (
 	ErrHoldNotFound = fmt.Errorf("hold not found: %w", apperr.ErrNotFound)
 	ErrHoldSettled  = fmt.Errorf("hold already settled another way: %w", apperr.ErrConflict)
+	ErrHoldExpired  = apperr.NewRule("hold_expired", "this hold has expired")
 )
 
 func (s *Store) CaptureHold(ctx context.Context, id uuid.UUID, to Account) (Hold, error) {
@@ -27,7 +28,7 @@ func (s *Store) ReleaseHold(ctx context.Context, id uuid.UUID) (Hold, error) {
 func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus, to *uuid.UUID) (Hold, error) {
 	var settled Hold
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
-		hold, err := q.LockHold(ctx, id)
+		locked, err := q.LockHold(ctx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrHoldNotFound
 		}
@@ -35,6 +36,7 @@ func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus,
 			return fmt.Errorf("lock hold %s, %w", id, err)
 		}
 
+		hold := locked.Hold
 		dst := hold.WalletID
 		if to != nil {
 			dst = *to
@@ -45,6 +47,10 @@ func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus,
 			}
 			settled = hold
 			return nil
+		}
+
+		if status == HoldStatusCaptured && locked.Expired {
+			return ErrHoldExpired
 		}
 
 		holds, err := q.GetSystemAccount(ctx, walletdb.GetSystemAccountParams{Name: HoldsAccount, Currency: hold.Currency})

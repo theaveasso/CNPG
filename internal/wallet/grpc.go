@@ -55,21 +55,6 @@ func (s *GRPCServer) ListEntries(ctx context.Context, req *walletv1.ListEntriesR
 	return toProtoEntries(page), nil
 }
 
-func (s *GRPCServer) Transfer(ctx context.Context, req *walletv1.TransferRequest) (*walletv1.TransferResponse, error) {
-	resp := &walletv1.TransferResponse{}
-	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
-		tr, err := svc.Transfer(ctx, req.GetFromWalletId(), req.GetToWalletId(), fromProtoMoney(req.GetAmount()))
-		if err != nil {
-			return nil, err
-		}
-		return toProtoTransfer(tr), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return resp, nil
-}
-
 func (s *GRPCServer) Deposit(ctx context.Context, req *walletv1.DepositRequest) (*walletv1.DepositResponse, error) {
 	resp := &walletv1.DepositResponse{}
 	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
@@ -144,16 +129,6 @@ func fromProtoMoney(m *walletv1.Money) Money {
 	return Money{
 		Amount:   m.GetAmountMinor(),
 		Currency: m.GetCurrency(),
-	}
-}
-
-func toProtoTransfer(t Transfer) *walletv1.TransferResponse {
-	return &walletv1.TransferResponse{
-		TransactionId: t.TransactionID.String(),
-		FromWalletId:  t.From.String(),
-		ToWalletId:    t.To.String(),
-		Amount:        toProtoMoney(t.Amount),
-		CreateTime:    timestamppb.New(t.CreatedAt),
 	}
 }
 

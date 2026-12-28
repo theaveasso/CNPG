@@ -34,13 +34,6 @@ type (
 		Entries    []entryResponse `json:"entries"`
 		NextCursor string          `json:"next_cursor,omitempty"`
 	}
-	transferResponse struct {
-		TransactionID uuid.UUID `json:"transaction_id"`
-		From          uuid.UUID `json:"from"`
-		To            uuid.UUID `json:"to"`
-		Amount        Money     `json:"amount"`
-		CreatedAt     time.Time `json:"created_at"`
-	}
 )
 
 func toWallet(a Account) walletResponse {
@@ -71,14 +64,4 @@ func toEntries(page EntryPage) entriesResponse {
 		}
 	}
 	return out
-}
-
-func toTransferResponse(transfer Transfer) transferResponse {
-	return transferResponse{
-		TransactionID: transfer.TransactionID,
-		From:          transfer.From,
-		To:            transfer.To,
-		Amount:        transfer.Amount,
-		CreatedAt:     transfer.CreatedAt,
-	}
 }

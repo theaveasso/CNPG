@@ -135,7 +135,7 @@ func TestWalletIsPrivate(t *testing.T) {
 	t.Parallel()
 	svc := NewService(NewStore(newTestPool(t)))
 	alice, aliceID := newTestWallet(t, svc, 1000)
-	bob, bobID := newTestWallet(t, svc, 0)
+	bob, _ := newTestWallet(t, svc, 0)
 
 	if _, err := bob.Balance(t.Context(), aliceID); !errors.Is(err, ErrWalletNotFound) {
 		t.Errorf("balance: err = %v, want ErrWalletNotFound", err)
@@ -143,8 +143,8 @@ func TestWalletIsPrivate(t *testing.T) {
 	if _, err := bob.ListEntries(t.Context(), aliceID, "", 10); !errors.Is(err, ErrWalletNotFound) {
 		t.Errorf("entries: err = %v, want ErrWalletNotFound", err)
 	}
-	_, err := bob.Transfer(t.Context(), aliceID, bobID, usd(100))
-	wantInvalid(t, err, "from")
+	_, err := bob.PlaceHold(t.Context(), uuid.NewString(), aliceID, usd(100), 0)
+	wantInvalid(t, err, "wallet_id")
 	wantBalance(t, alice, aliceID, 1000)
 }
 
@@ -187,109 +187,6 @@ func TestDepositSameKeyConcurrent(t *testing.T) {
 		}
 	}
 	wantBalance(t, owner, id, 500)
-}
-
-func TestTransfer(t *testing.T) {
-	t.Parallel()
-	pool := newTestPool(t)
-	svc := NewService(NewStore(pool))
-	alice, aliceID := newTestWallet(t, svc, 1000)
-	bob, bobID := newTestWallet(t, svc, 0)
-
-	if _, err := alice.Transfer(t.Context(), aliceID, bobID, usd(300)); err != nil {
-		t.Fatalf("transfer: %v", err)
-	}
-	if _, err := alice.Transfer(t.Context(), aliceID, bobID, usd(701)); !errors.Is(err, ErrInsufficientFunds) {
-		t.Errorf("too much: err = %v, want ErrInsufficientFunds", err)
-	}
-	wantBalance(t, alice, aliceID, 700)
-	wantBalance(t, bob, bobID, 300)
-	if n := countEvents(t, pool, walletevents.TransferCompleted, aliceID); n != 1 {
-		t.Errorf("%d transfer events, want 1", n)
-	}
-}
-
-func TestTransferInvalid(t *testing.T) {
-	t.Parallel()
-	svc := NewService(NewStore(newTestPool(t)))
-	alice, aliceID := newTestWallet(t, svc, 1000)
-	_, bobID := newTestWallet(t, svc, 0)
-	riel, err := svc.CreateWallet(t.Context(), uuid.NewString(), "KHR")
-	if err != nil {
-		t.Fatalf("create KHR wallet: %v", err)
-	}
-
-	tests := []struct {
-		name   string
-		to     string
-		amount Money
-		field  string
-	}{
-		{"zero", bobID, usd(0), "amount"},
-		{"negative", bobID, usd(-100), "amount"},
-		{"over the limit", bobID, usd(MaxAmount + 1), "amount"},
-		{"same wallet", aliceID, usd(100), "to"},
-		{"unknown wallet", uuid.NewString(), usd(100), "to"},
-		{"not a uuid", "bob", usd(100), "to"},
-		{"wallet in another currency", riel.ID.String(), usd(100), "to"},
-		{"amount in another currency", bobID, Money{Amount: 100, Currency: "KHR"}, "currency"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := alice.Transfer(t.Context(), aliceID, tt.to, tt.amount)
-			wantInvalid(t, err, tt.field)
-		})
-	}
-	wantBalance(t, alice, aliceID, 1000)
-}
-
-func TestTransferConcurrentNeverOverdraws(t *testing.T) {
-	t.Parallel()
-	svc := NewService(NewStore(newTestPool(t)))
-	alice, aliceID := newTestWallet(t, svc, 1000)
-	bob, bobID := newTestWallet(t, svc, 0)
-
-	errs := inParallel(20, func(int) error {
-		_, err := alice.Transfer(t.Context(), aliceID, bobID, usd(100))
-		return err
-	})
-	succeeded := 0
-	for _, err := range errs {
-		if err == nil {
-			succeeded++
-		} else if !errors.Is(err, ErrInsufficientFunds) {
-			t.Errorf("err = %v, want ErrInsufficientFunds", err)
-		}
-	}
-	if succeeded != 10 {
-		t.Errorf("%d transfers succeeded, want 10", succeeded)
-	}
-	wantBalance(t, alice, aliceID, 0)
-	wantBalance(t, bob, bobID, 1000)
-}
-
-func TestTransferBothWays(t *testing.T) {
-	t.Parallel()
-	svc := NewService(NewStore(newTestPool(t)))
-	alice, aliceID := newTestWallet(t, svc, 10_000)
-	bob, bobID := newTestWallet(t, svc, 10_000)
-
-	errs := inParallel(40, func(i int) error {
-		var err error
-		if i%2 == 0 {
-			_, err = alice.Transfer(t.Context(), aliceID, bobID, usd(100))
-		} else {
-			_, err = bob.Transfer(t.Context(), bobID, aliceID, usd(100))
-		}
-		return err
-	})
-	for _, err := range errs {
-		if err != nil {
-			t.Errorf("transfer: %v", err)
-		}
-	}
-	wantBalance(t, alice, aliceID, 10_000)
-	wantBalance(t, bob, bobID, 10_000)
 }
 
 func TestListEntriesPages(t *testing.T) {

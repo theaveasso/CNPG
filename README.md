@@ -46,7 +46,7 @@ flowchart TD
 
 **Correct money**
 - Double-entry ledger. Postgres itself rejects a transaction that doesn't balance, or any change to past entries.
-- Row locks taken in a fixed order, so transfers can't overdraw or deadlock each other. Transactions retry on serialization failures.
+- Holds take a row lock on the wallet, so transfers can't overdraw it. A hold can expire, and then the money goes back. Transactions retry on serialization failures.
 - Idempotency keys, saved in the same transaction as the money.
 
 **Reliable services**

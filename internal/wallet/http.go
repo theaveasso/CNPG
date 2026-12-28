@@ -26,7 +26,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET  /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
 	mux.Handle("GET  /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
-	mux.Handle("POST /v1/transfers", httpx.HandlerFunc(h.transfer))
 }
 
 func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
@@ -98,27 +97,6 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, toEntries(page))
 	return nil
-}
-
-func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
-	var req struct {
-		From     string `json:"from"`
-		To       string `json:"to"`
-		Amount   int64  `json:"amount"`
-		Currency string `json:"currency"`
-	}
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
-		return err
-	}
-
-	return h.idempotent(w, r, req, func(svc *Service) (idempotency.Response, error) {
-		amount := Money{Amount: req.Amount, Currency: req.Currency}
-		tr, err := svc.Transfer(r.Context(), req.From, req.To, amount)
-		if err != nil {
-			return idempotency.Response{}, err
-		}
-		return idempotency.NewResponse(http.StatusCreated, toTransferResponse(tr))
-	})
 }
 
 func caller(ctx context.Context) uuid.UUID {

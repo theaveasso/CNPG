@@ -11,10 +11,14 @@ import (
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 )
 
-var ErrHoldMismatch = fmt.Errorf("hold id already used for something else: %w", apperr.ErrConflict)
+var (
+	ErrInsufficientFunds = apperr.NewRule("insufficient_funds", "insufficient funds")
+	ErrHoldMismatch      = fmt.Errorf("hold id already used for something else: %w", apperr.ErrConflict)
+)
 
 const (
-	HoldsAccount = "holds"
+	HoldsAccount      = "holds"
+	MaxHoldTTLSeconds = 30 * 24 * 60 * 60
 
 	HoldStatusHeld     = walletdb.HoldStatusHeld
 	HoldStatusCaptured = walletdb.HoldStatusCaptured
@@ -26,7 +30,7 @@ type (
 	HoldStatus = walletdb.HoldStatus
 )
 
-func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Money) (Hold, error) {
+func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Money, ttlSeconds int64) (Hold, error) {
 	var hold Hold
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
 		if _, err := q.LockAccount(ctx, w.ID); err != nil {
@@ -35,7 +39,7 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 
 		exists, err := q.GetHoldByID(ctx, id)
 		if err == nil {
-			hold, err = sameHold(exists, w, money)
+			hold, err = sameHold(exists, w, money, ttlSeconds)
 			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -67,11 +71,12 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 		}
 
 		hold, err = q.CreateHold(ctx, walletdb.CreateHoldParams{
-			ID:       id,
-			WalletID: w.ID,
-			Amount:   money.Amount,
-			Currency: money.Currency,
-			HoldTxID: posted.ID,
+			ID:         id,
+			WalletID:   w.ID,
+			Amount:     money.Amount,
+			Currency:   money.Currency,
+			HoldTxID:   posted.ID,
+			TtlSeconds: ttlSeconds,
 		})
 		return err
 	})
@@ -84,8 +89,12 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 	return hold, nil
 }
 
-func sameHold(h Hold, w Account, m Money) (Hold, error) {
-	if h.WalletID == w.ID && h.Currency == m.Currency && h.Amount == m.Amount {
+func sameHold(h Hold, w Account, m Money, ttlSeconds int64) (Hold, error) {
+	var ttl int64
+	if h.ExpiresAt.Valid {
+		ttl = int64(h.ExpiresAt.Time.Sub(h.CreatedAt).Seconds())
+	}
+	if h.WalletID == w.ID && h.Currency == m.Currency && h.Amount == m.Amount && ttl == ttlSeconds {
 		return h, nil
 	}
 	return Hold{}, ErrHoldMismatch

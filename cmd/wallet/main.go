@@ -100,7 +100,8 @@ func run() error {
 		walletv1.WalletService_ReleaseHold_FullMethodName,
 	)
 
-	walletSvc := wallet.NewService(wallet.NewStore(pgpool))
+	walletStore := wallet.NewStore(pgpool)
+	walletSvc := wallet.NewService(walletStore)
 	keys := idempotency.NewStore(pgpool, rdb)
 
 	api := http.NewServeMux()
@@ -121,12 +122,13 @@ func run() error {
 	})
 	mux.HandleFunc("/", httpx.NotFound)
 
-	relayCtx, stopRelay := context.WithCancel(context.Background())
-	var relay sync.WaitGroup
-	relay.Go(func() { outbox.NewRelay(pgpool, js, logger).Run(relayCtx) })
+	workCtx, stopWork := context.WithCancel(context.Background())
+	var work sync.WaitGroup
+	work.Go(func() { outbox.NewRelay(pgpool, js, logger).Run(workCtx) })
+	work.Go(func() { walletStore.ExpireHolds(workCtx) })
 	defer func() {
-		stopRelay()
-		relay.Wait()
+		stopWork()
+		work.Wait()
 	}()
 
 	httpSrv := &http.Server{

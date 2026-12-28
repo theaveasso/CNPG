@@ -23,11 +23,14 @@ func (s *Store) Hold(ctx context.Context, id uuid.UUID) (Hold, error) {
 	return h, err
 }
 
-func (s *Service) PlaceHold(ctx context.Context, holdID, walletID string, amount Money) (Hold, error) {
+func (s *Service) PlaceHold(ctx context.Context, holdID, walletID string, amount Money, ttlSeconds int64) (Hold, error) {
 	var v apperr.ValidationError
 	id := checkUUID("hold_id", holdID, &v)
 	checkAmount(amount, &v)
 	checkCurrency(amount.Currency, &v)
+	if ttlSeconds < 0 || ttlSeconds > MaxHoldTTLSeconds {
+		v.Add("ttl_seconds", fmt.Sprintf("must be between 0 and %d", MaxHoldTTLSeconds))
+	}
 	w, err := s.walletField(ctx, "wallet_id", walletID, &v)
 	if err != nil {
 		return Hold{}, err
@@ -38,7 +41,7 @@ func (s *Service) PlaceHold(ctx context.Context, holdID, walletID string, amount
 	if err := v.Err(); err != nil {
 		return Hold{}, err
 	}
-	return s.store.PlaceHold(ctx, id, w, amount)
+	return s.store.PlaceHold(ctx, id, w, amount, ttlSeconds)
 }
 
 func (s *Service) CaptureHold(ctx context.Context, holdID, toID string) (Hold, error) {
@@ -91,7 +94,7 @@ func (s *Service) hold(ctx context.Context, holdID string) (Hold, error) {
 }
 
 func (s *GRPCServer) PlaceHold(ctx context.Context, req *walletv1.PlaceHoldRequest) (*walletv1.PlaceHoldResponse, error) {
-	h, err := s.svc.As(caller(ctx)).PlaceHold(ctx, req.GetHoldId(), req.GetWalletId(), fromProtoMoney(req.GetAmount()))
+	h, err := s.svc.As(caller(ctx)).PlaceHold(ctx, req.GetHoldId(), req.GetWalletId(), fromProtoMoney(req.GetAmount()), req.GetTtlSeconds())
 	if err != nil {
 		return nil, err
 	}
@@ -115,13 +118,17 @@ func (s *GRPCServer) ReleaseHold(ctx context.Context, req *walletv1.ReleaseHoldR
 }
 
 func toProtoHold(h Hold) *walletv1.Hold {
-	return &walletv1.Hold{
+	out := &walletv1.Hold{
 		Id:         h.ID.String(),
 		WalletId:   h.WalletID.String(),
 		Amount:     toProtoMoney(Money{Amount: h.Amount, Currency: h.Currency}),
 		Status:     toProtoHoldStatus(h.Status),
 		CreateTime: timestamppb.New(h.CreatedAt),
 	}
+	if h.ExpiresAt.Valid {
+		out.ExpireTime = timestamppb.New(h.ExpiresAt.Time)
+	}
+	return out
 }
 
 func toProtoHoldStatus(s HoldStatus) walletv1.HoldStatus {

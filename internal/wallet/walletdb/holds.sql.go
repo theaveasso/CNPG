@@ -12,17 +12,19 @@ import (
 )
 
 const createHold = `-- name: CreateHold :one
-INSERT INTO holds (id, wallet_id, amount, currency, hold_tx_id)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at
+INSERT INTO holds (id, wallet_id, amount, currency, hold_tx_id, expires_at)
+VALUES ($1, $2, $3, $4, $5,
+    CASE WHEN $6::bigint > 0 THEN now() + make_interval(secs => $6::bigint) END)
+RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at
 `
 
 type CreateHoldParams struct {
-	ID       uuid.UUID `json:"id"`
-	WalletID uuid.UUID `json:"wallet_id"`
-	Amount   int64     `json:"amount"`
-	Currency string    `json:"currency"`
-	HoldTxID uuid.UUID `json:"hold_tx_id"`
+	ID         uuid.UUID `json:"id"`
+	WalletID   uuid.UUID `json:"wallet_id"`
+	Amount     int64     `json:"amount"`
+	Currency   string    `json:"currency"`
+	HoldTxID   uuid.UUID `json:"hold_tx_id"`
+	TtlSeconds int64     `json:"ttl_seconds"`
 }
 
 func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, error) {
@@ -32,6 +34,7 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 		arg.Amount,
 		arg.Currency,
 		arg.HoldTxID,
+		arg.TtlSeconds,
 	)
 	var i Hold
 	err := row.Scan(
@@ -45,12 +48,13 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 		&i.SettleTxID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
 
 const getHoldByID = `-- name: GetHoldByID :one
-SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at FROM holds
+SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at FROM holds
 WHERE id = $1
 `
 
@@ -68,30 +72,66 @@ func (q *Queries) GetHoldByID(ctx context.Context, id uuid.UUID) (Hold, error) {
 		&i.SettleTxID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
 
+const listExpiredHolds = `-- name: ListExpiredHolds :many
+SELECT id FROM holds
+WHERE status = 'held' AND expires_at <= now()
+ORDER BY expires_at
+LIMIT $1
+`
+
+func (q *Queries) ListExpiredHolds(ctx context.Context, batchSize int32) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listExpiredHolds, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockHold = `-- name: LockHold :one
-SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at FROM holds
+SELECT holds.id, holds.wallet_id, holds.amount, holds.currency, holds.status, holds.hold_tx_id, holds.settled_to, holds.settle_tx_id, holds.created_at, holds.settled_at, holds.expires_at, coalesce(expires_at <= clock_timestamp(), false)::bool AS expired
+FROM holds
 WHERE id = $1
 FOR UPDATE
 `
 
-func (q *Queries) LockHold(ctx context.Context, id uuid.UUID) (Hold, error) {
+type LockHoldRow struct {
+	Hold    Hold `json:"hold"`
+	Expired bool `json:"expired"`
+}
+
+func (q *Queries) LockHold(ctx context.Context, id uuid.UUID) (LockHoldRow, error) {
 	row := q.db.QueryRow(ctx, lockHold, id)
-	var i Hold
+	var i LockHoldRow
 	err := row.Scan(
-		&i.ID,
-		&i.WalletID,
-		&i.Amount,
-		&i.Currency,
-		&i.Status,
-		&i.HoldTxID,
-		&i.SettledTo,
-		&i.SettleTxID,
-		&i.CreatedAt,
-		&i.SettledAt,
+		&i.Hold.ID,
+		&i.Hold.WalletID,
+		&i.Hold.Amount,
+		&i.Hold.Currency,
+		&i.Hold.Status,
+		&i.Hold.HoldTxID,
+		&i.Hold.SettledTo,
+		&i.Hold.SettleTxID,
+		&i.Hold.CreatedAt,
+		&i.Hold.SettledAt,
+		&i.Hold.ExpiresAt,
+		&i.Expired,
 	)
 	return i, err
 }
@@ -100,7 +140,7 @@ const settleHold = `-- name: SettleHold :one
 UPDATE holds
 SET status = $1, settled_to = $2, settle_tx_id = $3, settled_at = now()
 WHERE id = $4
-RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at
+RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at
 `
 
 type SettleHoldParams struct {
@@ -129,6 +169,7 @@ func (q *Queries) SettleHold(ctx context.Context, arg SettleHoldParams) (Hold, e
 		&i.SettleTxID,
 		&i.CreatedAt,
 		&i.SettledAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }

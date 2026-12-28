@@ -27,7 +27,6 @@ const serviceConfig = `{
 		}
 	}, {
 		"name": [
-			{"service": "wallet.v1.WalletService", "method": "Transfer"},
 			{"service": "wallet.v1.WalletService", "method": "Deposit"},
 			{"service": "wallet.v1.WalletService", "method": "PlaceHold"},
 			{"service": "wallet.v1.WalletService", "method": "CaptureHold"},
