@@ -91,7 +91,7 @@ func (s *Store) GetBalance(ctx context.Context, id uuid.UUID) (AccountBalance, e
 		return AccountBalance{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return AccountBalance{}, fmt.Errorf("wallet: get balance %s: %w", id, err)
+		return AccountBalance{}, fmt.Errorf("get balance %s: %w", id, err)
 	}
 	return b, nil
 }
