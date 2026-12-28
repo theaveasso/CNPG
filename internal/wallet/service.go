@@ -102,6 +102,15 @@ func (s *Service) Wallet(ctx context.Context, id string) (Account, error) {
 	return s.wallet(ctx, uid)
 }
 
+func (s *Service) Describe(ctx context.Context, id string) (Account, error) {
+	var v apperr.ValidationError
+	acc, err := s.anyone().walletField(ctx, "wallet_id", id, &v)
+	if err != nil {
+		return Account{}, err
+	}
+	return acc, v.Err()
+}
+
 func (s *Service) Balance(ctx context.Context, id string) (AccountBalance, error) {
 	w, err := s.Wallet(ctx, id)
 	if err != nil {

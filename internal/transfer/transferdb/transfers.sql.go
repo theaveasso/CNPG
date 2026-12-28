@@ -7,6 +7,7 @@ package transferdb
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/propagation"
@@ -15,8 +16,9 @@ import (
 const claimTransfer = `-- name: ClaimTransfer :one
 UPDATE transfers
 SET locked_until = now() + make_interval(secs => $1)
-WHERE id = $2 AND status IN ('pending', 'held') AND locked_until <= now()
-RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context
+WHERE id = $2 AND locked_until <= now()
+    AND (status IN ('pending', 'held', 'releasing') OR (status = 'in_review' AND review_expires_at <= now()))
+RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of
 `
 
 type ClaimTransferParams struct {
@@ -41,13 +43,16 @@ func (q *Queries) ClaimTransfer(ctx context.Context, arg ClaimTransferParams) (T
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TraceContext,
+		&i.ReviewExpiresAt,
+		&i.ReceiverID,
+		&i.RefundOf,
 	)
 	return i, err
 }
 
 const createTransfer = `-- name: CreateTransfer :exec
-INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context, refund_of)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (owner_id, idempotency_key) DO NOTHING
 `
 
@@ -60,6 +65,7 @@ type CreateTransferParams struct {
 	Amount         int64
 	Currency       string
 	TraceContext   propagation.MapCarrier
+	RefundOf       *uuid.UUID
 }
 
 func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) error {
@@ -72,12 +78,42 @@ func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) 
 		arg.Amount,
 		arg.Currency,
 		arg.TraceContext,
+		arg.RefundOf,
 	)
 	return err
 }
 
+const getTransfer = `-- name: GetTransfer :one
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of FROM transfers
+WHERE id = $1
+`
+
+func (q *Queries) GetTransfer(ctx context.Context, id uuid.UUID) (Transfer, error) {
+	row := q.db.QueryRow(ctx, getTransfer, id)
+	var i Transfer
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.IdempotencyKey,
+		&i.FromWalletID,
+		&i.ToWalletID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.FailureCode,
+		&i.LockedUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TraceContext,
+		&i.ReviewExpiresAt,
+		&i.ReceiverID,
+		&i.RefundOf,
+	)
+	return i, err
+}
+
 const getTransferByKey = `-- name: GetTransferByKey :one
-SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context FROM transfers
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of FROM transfers
 WHERE owner_id = $1 AND idempotency_key = $2
 `
 
@@ -103,13 +139,133 @@ func (q *Queries) GetTransferByKey(ctx context.Context, arg GetTransferByKeyPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TraceContext,
+		&i.ReviewExpiresAt,
+		&i.ReceiverID,
+		&i.RefundOf,
 	)
 	return i, err
 }
 
+const listReceived = `-- name: ListReceived :many
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of FROM transfers
+WHERE receiver_id = $1::uuid AND status = 'completed'
+    AND (created_at, id) < ($2::timestamptz, $3::uuid)
+ORDER BY created_at DESC, id DESC
+LIMIT $4
+`
+
+type ListReceivedParams struct {
+	ReceiverID uuid.UUID
+	BeforeTime time.Time
+	BeforeID   uuid.UUID
+	PageSize   int32
+}
+
+func (q *Queries) ListReceived(ctx context.Context, arg ListReceivedParams) ([]Transfer, error) {
+	rows, err := q.db.Query(ctx, listReceived,
+		arg.ReceiverID,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transfer
+	for rows.Next() {
+		var i Transfer
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.IdempotencyKey,
+			&i.FromWalletID,
+			&i.ToWalletID,
+			&i.Amount,
+			&i.Currency,
+			&i.Status,
+			&i.FailureCode,
+			&i.LockedUntil,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TraceContext,
+			&i.ReviewExpiresAt,
+			&i.ReceiverID,
+			&i.RefundOf,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSent = `-- name: ListSent :many
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of FROM transfers
+WHERE owner_id = $1
+    AND ($2::transfer_status IS NULL OR status = $2)
+    AND (created_at, id) < ($3::timestamptz, $4::uuid)
+ORDER BY created_at DESC, id DESC
+LIMIT $5
+`
+
+type ListSentParams struct {
+	OwnerID    uuid.UUID
+	Status     NullTransferStatus
+	BeforeTime time.Time
+	BeforeID   uuid.UUID
+	PageSize   int32
+}
+
+func (q *Queries) ListSent(ctx context.Context, arg ListSentParams) ([]Transfer, error) {
+	rows, err := q.db.Query(ctx, listSent,
+		arg.OwnerID,
+		arg.Status,
+		arg.BeforeTime,
+		arg.BeforeID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Transfer
+	for rows.Next() {
+		var i Transfer
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.IdempotencyKey,
+			&i.FromWalletID,
+			&i.ToWalletID,
+			&i.Amount,
+			&i.Currency,
+			&i.Status,
+			&i.FailureCode,
+			&i.LockedUntil,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.TraceContext,
+			&i.ReviewExpiresAt,
+			&i.ReceiverID,
+			&i.RefundOf,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUnfinished = `-- name: ListUnfinished :many
 SELECT id, trace_context FROM transfers
-WHERE status IN ('pending', 'held')
+WHERE (status IN ('pending', 'held', 'releasing') OR (status = 'in_review' AND review_expires_at <= now()))
     AND locked_until <= now() - make_interval(secs => $1)
 ORDER BY locked_until
 LIMIT $2
@@ -145,21 +301,14 @@ func (q *Queries) ListUnfinished(ctx context.Context, arg ListUnfinishedParams) 
 	return items, nil
 }
 
-const moveTransfer = `-- name: MoveTransfer :one
-UPDATE transfers
-SET status = $1, failure_code = $2, updated_at = now()
-WHERE id = $3
-RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context
+const lockTransfer = `-- name: LockTransfer :one
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of FROM transfers
+WHERE id = $1
+FOR UPDATE
 `
 
-type MoveTransferParams struct {
-	Status      TransferStatus
-	FailureCode string
-	ID          uuid.UUID
-}
-
-func (q *Queries) MoveTransfer(ctx context.Context, arg MoveTransferParams) (Transfer, error) {
-	row := q.db.QueryRow(ctx, moveTransfer, arg.Status, arg.FailureCode, arg.ID)
+func (q *Queries) LockTransfer(ctx context.Context, id uuid.UUID) (Transfer, error) {
+	row := q.db.QueryRow(ctx, lockTransfer, id)
 	var i Transfer
 	err := row.Scan(
 		&i.ID,
@@ -175,6 +324,56 @@ func (q *Queries) MoveTransfer(ctx context.Context, arg MoveTransferParams) (Tra
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TraceContext,
+		&i.ReviewExpiresAt,
+		&i.ReceiverID,
+		&i.RefundOf,
+	)
+	return i, err
+}
+
+const moveTransfer = `-- name: MoveTransfer :one
+UPDATE transfers
+SET status = $1::transfer_status, failure_code = $2, updated_at = now(),
+    review_expires_at = CASE WHEN $1::transfer_status = 'in_review'
+        THEN now() + make_interval(secs => $3::float8) ELSE review_expires_at END
+WHERE id = $4 AND status = $5
+RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context, review_expires_at, receiver_id, refund_of
+`
+
+type MoveTransferParams struct {
+	Status        TransferStatus
+	FailureCode   string
+	ReviewSeconds float64
+	ID            uuid.UUID
+	FromStatus    TransferStatus
+}
+
+func (q *Queries) MoveTransfer(ctx context.Context, arg MoveTransferParams) (Transfer, error) {
+	row := q.db.QueryRow(ctx, moveTransfer,
+		arg.Status,
+		arg.FailureCode,
+		arg.ReviewSeconds,
+		arg.ID,
+		arg.FromStatus,
+	)
+	var i Transfer
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.IdempotencyKey,
+		&i.FromWalletID,
+		&i.ToWalletID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.FailureCode,
+		&i.LockedUntil,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.TraceContext,
+		&i.ReviewExpiresAt,
+		&i.ReceiverID,
+		&i.RefundOf,
 	)
 	return i, err
 }
@@ -182,10 +381,15 @@ func (q *Queries) MoveTransfer(ctx context.Context, arg MoveTransferParams) (Tra
 const unlockTransfer = `-- name: UnlockTransfer :exec
 UPDATE transfers
 SET locked_until = now()
-WHERE id = $1
+WHERE id = $1 AND locked_until = $2
 `
 
-func (q *Queries) UnlockTransfer(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, unlockTransfer, id)
+type UnlockTransferParams struct {
+	ID          uuid.UUID
+	LockedUntil time.Time
+}
+
+func (q *Queries) UnlockTransfer(ctx context.Context, arg UnlockTransferParams) error {
+	_, err := q.db.Exec(ctx, unlockTransfer, arg.ID, arg.LockedUntil)
 	return err
 }

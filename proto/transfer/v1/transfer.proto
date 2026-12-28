@@ -7,6 +7,15 @@ import "google/protobuf/timestamp.proto";
 service TransferService {
 
     rpc CreateTransfer(CreateTransferRequest) returns (CreateTransferResponse);
+
+    // The sender can read a transfer from the start, and the receiver once it is completed.
+    rpc GetTransfer(GetTransferRequest) returns (GetTransferResponse);
+    rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse);
+
+    // Only the receiver of a completed transfer can refund it.
+    rpc RefundTransfer(RefundTransferRequest) returns (RefundTransferResponse);
+
+    rpc GetLimits(GetLimitsRequest) returns (GetLimitsResponse);
 }
 
 message Money {
@@ -20,6 +29,8 @@ enum TransferStatus {
     TRANSFER_STATUS_HELD = 2;
     TRANSFER_STATUS_COMPLETED = 3;
     TRANSFER_STATUS_FAILED = 4;
+    TRANSFER_STATUS_IN_REVIEW = 5;
+    TRANSFER_STATUS_RELEASING = 6;
 }
 
 message Transfer {
@@ -29,6 +40,11 @@ message Transfer {
     Money amount = 4;
     TransferStatus status = 5;
     google.protobuf.Timestamp create_time = 6;
+    string failure_code = 7;
+
+    // Set on a refund: the transfer it gives back.
+    string refund_of = 8;
+    int64 refunded_minor = 9;
 }
 
 message CreateTransferRequest {
@@ -40,4 +56,56 @@ message CreateTransferRequest {
 
 message CreateTransferResponse {
     Transfer transfer = 1;
+}
+
+message GetTransferRequest {
+    string id = 1;
+}
+
+message GetTransferResponse {
+    Transfer transfer = 1;
+}
+
+enum TransferDirection {
+    TRANSFER_DIRECTION_UNSPECIFIED = 0;
+    TRANSFER_DIRECTION_SENT = 1;
+    TRANSFER_DIRECTION_RECEIVED = 2;
+}
+
+message ListTransfersRequest {
+    // Unspecified means sent.
+    TransferDirection direction = 1;
+
+    // Unspecified means any.
+    TransferStatus status = 2;
+    string cursor = 3;
+    int64 limit = 4;
+}
+
+message ListTransfersResponse {
+    repeated Transfer transfers = 1;
+    string next_cursor = 2;
+}
+
+message RefundTransferRequest {
+    string idempotency_key = 1;
+    string transfer_id = 2;
+
+    // Not set means everything that isn't refunded yet.
+    optional int64 amount_minor = 3;
+}
+
+message RefundTransferResponse {
+    Transfer transfer = 1;
+}
+
+message GetLimitsRequest {}
+
+message GetLimitsResponse {
+    int64 max_transfers = 1;
+    int64 used_transfers = 2;
+    int64 transfer_window_seconds = 3;
+    Money max_amount = 4;
+    Money used_amount = 5;
+    int64 amount_window_seconds = 6;
 }

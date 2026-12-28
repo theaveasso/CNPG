@@ -11,16 +11,20 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
+	"github.com/theaveasso/cnpg/internal/transfer/risk"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 )
 
 const (
 	StatusPending   = transferdb.TransferStatusPending
+	StatusInReview  = transferdb.TransferStatusInReview
 	StatusHeld      = transferdb.TransferStatusHeld
+	StatusReleasing = transferdb.TransferStatusReleasing
 	StatusCompleted = transferdb.TransferStatusCompleted
 	StatusFailed    = transferdb.TransferStatusFailed
 
@@ -47,15 +51,27 @@ type Request struct {
 	Currency string
 }
 
-type Service struct {
-	pool   *pgxpool.Pool
-	q      *transferdb.Queries
-	wallet Wallet
-	signer *authn.Signer
+type Options struct {
+	Redis         *redis.Client // counts what each user sent lately
+	Limits        risk.Limits
+	Rates         risk.Rates
+	ReviewTimeout time.Duration // then a transfer in review fails, and the money goes back
 }
 
-func NewService(pool *pgxpool.Pool, wallet Wallet, signer *authn.Signer) *Service {
-	return &Service{pool: pool, q: transferdb.New(pool), wallet: wallet, signer: signer}
+type Service struct {
+	pool     *pgxpool.Pool
+	q        *transferdb.Queries
+	wallet   Wallet
+	signer   *authn.Signer
+	opts     Options
+	rules    []risk.Rule
+	velocity *risk.Velocity
+}
+
+func NewService(pool *pgxpool.Pool, wallet Wallet, signer *authn.Signer, opts Options) *Service {
+	s := &Service{pool: pool, q: transferdb.New(pool), wallet: wallet, signer: signer, opts: opts, rules: risk.Rules(opts.Limits)}
+	s.velocity = risk.NewVelocity(opts.Redis, opts.Limits, s.history)
+	return s
 }
 
 func (s *Service) Create(ctx context.Context, owner uuid.UUID, key string, req Request) (Transfer, error) {
@@ -84,10 +100,14 @@ func (s *Service) Create(ctx context.Context, owner uuid.UUID, key string, req R
 	if err != nil {
 		return Transfer{}, fmt.Errorf("get transfer: %w", err)
 	}
-	if t.FromWalletID != from || t.ToWalletID != to || t.Amount != req.Amount || t.Currency != req.Currency {
+	if t.RefundOf != nil || t.FromWalletID != from || t.ToWalletID != to || t.Amount != req.Amount || t.Currency != req.Currency {
 		return Transfer{}, idempotency.ErrKeyReused
 	}
-	if finished(t) {
+	return s.start(ctx, t)
+}
+
+func (s *Service) start(ctx context.Context, t Transfer) (Transfer, error) {
+	if finished(t) || t.Status == StatusInReview {
 		return t, nil
 	}
 	return s.resume(ctx, t.ID)
@@ -101,21 +121,29 @@ func (s *Service) resume(ctx context.Context, id uuid.UUID) (Transfer, error) {
 	if err != nil {
 		return Transfer{}, fmt.Errorf("claim transfer %s: %w", id, err)
 	}
-	defer s.unlock(ctx, id)
+	defer s.unlock(ctx, id, t.LockedUntil)
 
-	token, err := s.signer.Sign(t.OwnerID, time.Now())
+	ctx, err = s.actFor(ctx, t.OwnerID)
 	if err != nil {
 		return Transfer{}, err
 	}
-	ctx, cancel := context.WithTimeout(authn.WithToken(ctx, token), runTimeout)
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	return s.run(ctx, t)
 }
 
-func (s *Service) unlock(ctx context.Context, id uuid.UUID) {
+func (s *Service) actFor(ctx context.Context, user uuid.UUID) (context.Context, error) {
+	token, err := s.signer.Sign(user, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	return authn.WithToken(ctx, token), nil
+}
+
+func (s *Service) unlock(ctx context.Context, id uuid.UUID, lease time.Time) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
 	defer cancel()
-	if err := s.q.UnlockTransfer(ctx, id); err != nil {
+	if err := s.q.UnlockTransfer(ctx, transferdb.UnlockTransferParams{ID: id, LockedUntil: lease}); err != nil {
 		slog.WarnContext(ctx, "unlock transfer", "id", id, "err", err)
 	}
 }

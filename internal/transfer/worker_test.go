@@ -22,6 +22,15 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 	}
 }
 
+// forget keeps an abandoned transfer away from the other tests that recover some.
+func forget(t *testing.T, pool *pgxpool.Pool, owner uuid.UUID) {
+	t.Helper()
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), `DELETE FROM risk_decisions WHERE transfer_id IN (SELECT id FROM transfers WHERE owner_id = $1)`, owner)
+		pool.Exec(context.Background(), `DELETE FROM transfers WHERE owner_id = $1`, owner)
+	})
+}
+
 func getTransfer(t *testing.T, svc *Service, owner uuid.UUID) Transfer {
 	t.Helper()
 	tr, err := svc.q.GetTransferByKey(t.Context(), transferdb.GetTransferByKeyParams{OwnerID: owner, IdempotencyKey: "key-1"})
@@ -46,7 +55,6 @@ func countEvents(t *testing.T, pool *pgxpool.Pool, subject string, id uuid.UUID)
 func TestRecover(t *testing.T) {
 	t.Parallel()
 	pool := newTestPool(t)
-	exec(t, pool, `DELETE FROM transfers WHERE status IN ('pending', 'held') AND locked_until < now() - interval '30 seconds'`)
 
 	const abandoned, recent, leased = "now() - interval '1 hour'", "now()", "now() + interval '1 minute'"
 	tests := []struct {
@@ -71,9 +79,9 @@ func TestRecover(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newFakeWallet(1000)
 			w.fault, w.bobClosed = tt.fault, tt.bobClosed
-			svc := NewService(pool, w, newSigner(t))
+			svc := NewService(pool, w, newSigner(t), testOptions(t))
 			owner := uuid.New()
-			t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM transfers WHERE owner_id = $1`, owner) })
+			forget(t, pool, owner)
 			if _, err := svc.Create(t.Context(), owner, "key-1", newRequest(300)); status.Code(err) != codes.Unavailable {
 				t.Fatalf("err = %v, want unavailable", err)
 			}
@@ -105,9 +113,9 @@ func TestRecoverContinuesTrace(t *testing.T) {
 	request := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID(uuid.New()), SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
 	w := newFakeWallet(1000)
 	w.fault = fault{"capture", false}
-	svc := NewService(pool, w, newSigner(t))
+	svc := NewService(pool, w, newSigner(t), testOptions(t))
 	owner := uuid.New()
-	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM transfers WHERE owner_id = $1`, owner) })
+	forget(t, pool, owner)
 	if _, err := svc.Create(trace.ContextWithSpanContext(t.Context(), request), owner, "key-1", newRequest(300)); err == nil {
 		t.Fatal("create succeeded, want an error")
 	}

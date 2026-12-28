@@ -30,6 +30,7 @@ var fromCode = map[codes.Code]httpError{
 	codes.NotFound:           {http.StatusNotFound, "not_found"},
 	codes.AlreadyExists:      {http.StatusConflict, "conflict"},
 	codes.Unauthenticated:    {http.StatusUnauthorized, "unauthenticated"},
+	codes.PermissionDenied:   {http.StatusForbidden, "forbidden"},
 }
 
 func fromRPC(err error) error {

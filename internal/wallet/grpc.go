@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"google.golang.org/grpc"
@@ -136,6 +137,17 @@ func (s *GRPCServer) ReleaseHold(ctx context.Context, req *walletv1.ReleaseHoldR
 		return nil, err
 	}
 	return &walletv1.ReleaseHoldResponse{Hold: toProtoHold(h)}, nil
+}
+
+func (s *GRPCServer) DescribeWallet(ctx context.Context, req *walletv1.DescribeWalletRequest) (*walletv1.DescribeWalletResponse, error) {
+	if !authn.IsService(ctx) {
+		return nil, fmt.Errorf("%w: only a service can describe wallets", apperr.ErrForbidden)
+	}
+	acc, err := s.svc.Describe(ctx, req.GetWalletId())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.DescribeWalletResponse{Wallet: toProtoWallet(acc)}, nil
 }
 
 func toProtoWallet(acc Account) *walletv1.Wallet {

@@ -15,7 +15,21 @@ const serviceConfig = `{
 	"loadBalancingConfig": [{"round_robin": {}}],
 	"methodConfig": [{
 		"name": [
-			{"service": "transfer.v1.TransferService", "method": "CreateTransfer"}
+			{"service": "transfer.v1.TransferService", "method": "GetTransfer"},
+			{"service": "transfer.v1.TransferService", "method": "ListTransfers"},
+			{"service": "transfer.v1.TransferService", "method": "GetLimits"}
+		],
+		"retryPolicy": {
+			"maxAttempts": 3,
+			"initialBackoff": "0.1s",
+			"maxBackoff": "1s",
+			"backoffMultiplier": 2,
+			"retryableStatusCodes": ["UNAVAILABLE"]
+		}
+	}, {
+		"name": [
+			{"service": "transfer.v1.TransferService", "method": "CreateTransfer"},
+			{"service": "transfer.v1.TransferService", "method": "RefundTransfer"}
 		],
 		"retryPolicy": {
 			"maxAttempts": 2,

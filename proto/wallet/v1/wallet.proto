@@ -25,6 +25,9 @@ service WalletService {
     rpc PlaceHold(PlaceHoldRequest) returns (PlaceHoldResponse);
     rpc CaptureHold(CaptureHoldRequest) returns (CaptureHoldResponse);
     rpc ReleaseHold(ReleaseHoldRequest) returns (ReleaseHoldResponse);
+
+    // Anyone's wallet, without its balance. Only a trusted service can ask.
+    rpc DescribeWallet(DescribeWalletRequest) returns (DescribeWalletResponse);
 }
 
 message Money {
@@ -216,4 +219,11 @@ message ReleaseHoldRequest {
 }
 message ReleaseHoldResponse {
     Hold hold = 1;
+}
+
+message DescribeWalletRequest {
+    string wallet_id = 1;
+}
+message DescribeWalletResponse {
+    Wallet wallet = 1;
 }

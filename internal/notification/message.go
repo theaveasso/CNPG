@@ -30,17 +30,30 @@ func Permanent(err error) error {
 func compose(evt events.Event) (Message, bool, error) {
 	m := Message{EventID: evt.ID}
 	switch evt.Type {
-	case transferevents.TransferCompleted, transferevents.TransferFailed:
+	case transferevents.TransferCompleted, transferevents.TransferFailed,
+		transferevents.TransferReviewRequired, transferevents.TransferRefunded:
 		var t transferevents.Transfer
 		if err := json.Unmarshal(evt.Data, &t); err != nil {
 			return m, false, Permanent(fmt.Errorf("decode %s: %w", evt.Type, err))
 		}
 		m.UserID = t.OwnerID
-		if evt.Type == transferevents.TransferCompleted {
-			m.Subject = "You sent " + money(t.Amount, t.Currency)
+		amount := money(t.Amount, t.Currency)
+		switch {
+		case evt.Type == transferevents.TransferCompleted:
+			m.Subject = "You sent " + amount
 			m.Body = "Your transfer went through. Transfer ID: " + t.ID.String()
-		} else {
-			m.Subject = "Your transfer of " + money(t.Amount, t.Currency) + " didn't go through"
+		case evt.Type == transferevents.TransferReviewRequired:
+			m.Subject = "We are checking your transfer of " + amount
+			m.Body = "The money is set aside until a person has looked at it. We'll email you when it's decided. Transfer ID: " + t.ID.String()
+		case evt.Type == transferevents.TransferRefunded && t.RefundOf != nil:
+			m.Subject = "You refunded " + amount
+			m.Body = "The money is back with the sender. Refund ID: " + t.ID.String() + ", for transfer " + t.RefundOf.String()
+		default:
+			what := "transfer"
+			if t.RefundOf != nil {
+				what = "refund"
+			}
+			m.Subject = "Your " + what + " of " + amount + " didn't go through"
 			m.Body = "Reason: " + strings.ReplaceAll(t.FailureCode, "_", " ") + ". Your money is still in your wallet."
 		}
 	case walletevents.TransferCompleted:

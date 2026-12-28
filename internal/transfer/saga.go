@@ -2,11 +2,14 @@ package transfer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/transfer/risk"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
@@ -21,16 +24,19 @@ type Wallet interface {
 	PlaceHold(ctx context.Context, req *walletv1.PlaceHoldRequest, opts ...grpc.CallOption) (*walletv1.PlaceHoldResponse, error)
 	CaptureHold(ctx context.Context, req *walletv1.CaptureHoldRequest, opts ...grpc.CallOption) (*walletv1.CaptureHoldResponse, error)
 	ReleaseHold(ctx context.Context, req *walletv1.ReleaseHoldRequest, opts ...grpc.CallOption) (*walletv1.ReleaseHoldResponse, error)
+	DescribeWallet(ctx context.Context, req *walletv1.DescribeWalletRequest, opts ...grpc.CallOption) (*walletv1.DescribeWalletResponse, error)
 }
 
 func (s *Service) run(ctx context.Context, t Transfer) (Transfer, error) {
-	for !finished(t) {
+	for {
 		var err error
 		if t, err = s.advance(ctx, t); err != nil {
 			return Transfer{}, err
 		}
+		if finished(t) || t.Status == StatusInReview {
+			return t, nil
+		}
 	}
-	return t, nil
 }
 
 func (s *Service) advance(ctx context.Context, t Transfer) (moved Transfer, err error) {
@@ -55,14 +61,23 @@ func (s *Service) advance(ctx context.Context, t Transfer) (moved Transfer, err 
 	if finished(moved) {
 		transfersFinished.WithLabelValues(string(moved.Status)).Inc()
 	}
+	if moved.Status == StatusFailed {
+		s.forget(ctx, moved)
+	}
 	return moved, nil
 }
 
 func stepName(s Status) string {
-	if s == StatusPending {
+	switch s {
+	case StatusPending:
 		return "hold"
+	case StatusInReview:
+		return "review"
+	case StatusReleasing:
+		return "release"
+	default:
+		return "capture"
 	}
-	return "capture"
 }
 
 func (s *Service) move(ctx context.Context, t Transfer, next Status, reason string) (Transfer, error) {
@@ -70,27 +85,60 @@ func (s *Service) move(ctx context.Context, t Transfer, next Status, reason stri
 	err := postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		var err error
-		moved, err = q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})
-		if err != nil || !finished(moved) {
+		moved, err = q.MoveTransfer(ctx, transferdb.MoveTransferParams{
+			ID:            t.ID,
+			FromStatus:    t.Status,
+			Status:        next,
+			FailureCode:   reason,
+			ReviewSeconds: s.opts.ReviewTimeout.Seconds(),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return idempotency.ErrInProgress // someone else moved it first
+		}
+		if err != nil {
 			return err
 		}
-		return enqueueFinished(ctx, q, moved)
+		if t.Status == StatusInReview {
+			if err := q.InsertVerdict(ctx, transferdb.InsertVerdictParams{TransferID: t.ID, Decision: verdictExpire}); err != nil {
+				return err
+			}
+			riskDecisions.WithLabelValues(verdictExpire).Inc()
+		}
+		return enqueueMoved(ctx, q, moved)
 	})
 	return moved, err
 }
 
 func (s *Service) step(ctx context.Context, t Transfer) (next Status, reason string, err error) {
-	if t.Status == StatusPending {
-		err := s.hold(ctx, t)
+	switch t.Status {
+	case StatusPending:
+		decision, err := s.screen(ctx, t)
+		if err == nil && decision != risk.Deny {
+			err = s.hold(ctx, t)
+		}
 		if reason, refused := refusal(err); refused {
 			return StatusFailed, reason, nil
 		}
-		return StatusHeld, "", err
+		switch {
+		case err != nil:
+			return "", "", err
+		case decision == risk.Deny:
+			return StatusFailed, codeRiskDeclined, nil
+		case decision == risk.Review:
+			return StatusInReview, "", nil
+		}
+		return StatusHeld, "", nil
+
+	case StatusInReview: // only claimed once the review has expired
+		return StatusReleasing, codeReviewExpired, nil
+
+	case StatusReleasing:
+		return StatusFailed, t.FailureCode, s.release(ctx, t)
 	}
 
 	err = s.capture(ctx, t)
 	if reason, refused := refusal(err); refused {
-		return StatusFailed, reason, s.release(ctx, t)
+		return StatusReleasing, reason, nil
 	}
 	return StatusCompleted, "", err
 }

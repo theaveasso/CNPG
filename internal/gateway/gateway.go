@@ -67,6 +67,10 @@ func New(cfg Config) http.Handler {
 
 	transfer := &transferHandler{client: cfg.Transfer}
 	mux.Handle("POST /v1/transfers", private(transfer.create))
+	mux.Handle("GET /v1/transfers", private(transfer.list))
+	mux.Handle("GET /v1/transfers/{id}", private(transfer.get))
+	mux.Handle("POST /v1/transfers/{id}/refunds", private(transfer.refund))
+	mux.Handle("GET /v1/limits", private(transfer.limits))
 
 	mux.HandleFunc("/", httpx.NotFound)
 

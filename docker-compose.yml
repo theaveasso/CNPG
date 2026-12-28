@@ -169,12 +169,16 @@ services:
       TRANSFER_DATABASE_URL: postgres://postgres:5432/transfer?sslmode=disable
       TRANSFER_WALLET_ADDR: dns:///wallet:9081
       TRANSFER_NATS_URL: nats://nats:4222
+      TRANSFER_REDIS_URL: redis://redis:6379/0
+      TRANSFER_REVIEWERS: ${TRANSFER_REVIEWERS:-}
+      TRANSFER_RISK_MAX_COUNT: ${TRANSFER_RISK_MAX_COUNT:-}
       TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       TRANSFER_PRIVATE_KEY_FILE: /run/secrets/transfer_private_key
     secrets: [auth_public_key, transfer_private_key]
     depends_on:
       transfer-migrate: {condition: service_completed_successfully}
       nats: {condition: service_healthy}
+      redis: {condition: service_healthy}
       wallet: {condition: service_healthy}
   transfer-migrate:
     <<: *migrate

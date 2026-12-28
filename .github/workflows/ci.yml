@@ -90,6 +90,7 @@ jobs:
         run: make compose-up
         env:
           GATEWAY_IP_LIMIT: "1000"
+          TRANSFER_RISK_MAX_COUNT: "1000"
       - run: make loadtest BASE_URL=http://localhost:8090 DOCKER_FLAGS=--network=host
       - if: failure()
         run: docker compose --profile app logs --tail 200

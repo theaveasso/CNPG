@@ -12,12 +12,17 @@ tests:
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '5x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '3x60'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
+      - {series: 'risk_decisions_total{service="transfer",decision="approve"}', values: '0+1x60'}
+      - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '2x60'}
+      - {series: 'risk_velocity_fallbacks_total{service="transfer"}', values: '7x60'}
     alert_rule_test:
       - {eval_time: 10m, alertname: ServiceDown}
       - {eval_time: 10m, alertname: HighErrorRate}
       - {eval_time: 10m, alertname: OutboxStuck}
       - {eval_time: 10m, alertname: ExchangeRatesUnavailable}
       - {eval_time: 10m, alertname: NewDeadLetters}
+      - {eval_time: 10m, alertname: ReviewsExpired}
+      - {eval_time: 10m, alertname: VelocityWithoutRedis}
 
   - name: some failing receivers raise nothing
     interval: 15s
@@ -67,6 +72,8 @@ tests:
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '120x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '0x30 1x30'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
+      - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '0x30 1x30'}
+      - {series: 'risk_velocity_fallbacks_total{service="transfer"}', values: '0+1x60'}
     alert_rule_test:
       - {eval_time: 30s, alertname: ServiceDown}
       - eval_time: 10m
@@ -96,3 +103,13 @@ tests:
         exp_alerts:
           - exp_labels: {service: notification}
             exp_annotations: {summary: "Emails were not sent: see make dead-letters"}
+      - eval_time: 10m
+        alertname: ReviewsExpired
+        exp_alerts:
+          - exp_labels: {service: transfer, decision: expire}
+            exp_annotations: {summary: "Nobody reviewed some transfers in time, so they failed"}
+      - eval_time: 10m
+        alertname: VelocityWithoutRedis
+        exp_alerts:
+          - exp_labels: {service: transfer}
+            exp_annotations: {summary: "Transfer can't reach Redis: Postgres is counting for the risk rules"}

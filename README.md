@@ -14,7 +14,9 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
 | The mail server is down | emails are tried 5 times, then kept so you can send them again |
 | A user's webhook server is down | deliveries are retried for a day, then kept until the user turns the endpoint on again. The other endpoints don't wait for it |
-| Redis is down | requests still work, more slowly and without rate limits |
+| Redis is down | requests still work, more slowly and without rate limits. Risk limits still hold: Postgres does the counting |
+| 20 refunds race for one transfer | they never add up to more than the transfer |
+| A transfer looks risky | the money is set aside until a person decides, and goes back if nobody does |
 | A service gets `SIGTERM` | it says it isn't ready, finishes the requests in progress, then closes its connections |
 | Several copies of a service start on a new database | one applies the migrations and the others wait for it |
 
@@ -29,6 +31,7 @@ flowchart TD
     gw -- "gRPC" --> wallet["Wallet :9081"]
     gw -- "gRPC" --> transfer["Transfer :9083"]
     transfer -- "hold, capture, release" --> wallet
+    transfer -- "what each user sent lately" --> redis
     transfer --> tdb[("Postgres: transfer")]
     gw -- "rate limits" --> redis[("Redis")]
     auth --> adb[("Postgres: auth")]
@@ -52,8 +55,8 @@ flowchart TD
 | **gateway** | The public API: checks tokens, limits requests, handles CORS, forwards to the services |
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
 | **wallet** | The ledger, holds, currency conversion, idempotency and events |
-| **transfer** | Moves money between wallets as a saga: hold, then capture or release |
-| **notification** | Emails users when a transfer is sent, received or fails |
+| **transfer** | Moves money between wallets as a saga: check the risk, hold, then capture or release. Reviews and refunds too |
+| **notification** | Emails users when a transfer is sent, received, checked, refunded or fails |
 | **webhook** | Sends the same news to users' own servers: signed, retried and logged |
 | **eventlog** | A small durable consumer that prints wallet and transfer events |
 
@@ -64,6 +67,14 @@ flowchart TD
 - Holds take a row lock on the wallet, so transfers can't overdraw it. A hold can expire, and then the money goes back. Transactions retry on serialization failures.
 - Idempotency keys, saved in the same transaction as the money.
 - Currency conversion with quotes that expire and work once. Rates are exact decimals, rounding never favours the customer, and every currency balances on its own.
+
+- Refunds, in full or in parts, by the receiver. A refund is a transfer of its own, linked to the original.
+
+**Careful with risk**
+- Rules on how often and how much a user sends, large amounts, new wallets and new recipients. A transfer is allowed, refused, or held for a review.
+- Every decision is saved with the rules that fired and the numbers they saw, so a reviewer can see why.
+- A transfer is checked once, however often it's retried, and counts once towards the limits. One that fails doesn't count.
+- Nobody can review a transfer they send or receive. A review nobody answers expires, and the money goes back.
 
 **Reliable services**
 - Transactional outbox with a relay to NATS JetStream: no lost events, and no events about money that never moved.
@@ -288,6 +299,46 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 
 `WEBHOOK_HTTP_ADDR`, `WEBHOOK_DB_MAX_CONNS` and `WEBHOOK_SHUTDOWN_TIMEOUT` work like the other services' settings.
 
+## Refunds and reviews
+
+The receiver of a completed transfer can give back all of it, with an empty `{}`, or a part of it:
+
+```bash
+curl -s $API/v1/transfers/$TRANSFER/refunds \
+  -H "Authorization: Bearer $TOKEN" -H "$JSON" -H "Idempotency-Key: refund-1" -d '{"amount":500}'
+```
+
+`GET /v1/transfers/{id}` then shows how much was `refunded`. Refunds aren't checked for risk, and don't use up the receiver's limits.
+
+A risky transfer answers `202` with the status `in_review`, and its money waits on hold. Reviewers work on the transfer service's internal port, 8083, which the gateway never forwards to. They sign in like any user, and their user ID, from `GET /v1/auth/me`, must be in `TRANSFER_REVIEWERS`:
+
+```bash
+REVIEWS=http://localhost:8083/internal
+curl -s $REVIEWS/reviews -H "Authorization: Bearer $REVIEWER"
+curl -s $REVIEWS/transfers/$TRANSFER/approve -H "Authorization: Bearer $REVIEWER" -d '{"note":"Called Alice"}'
+```
+
+| Internal path | What it does |
+|---|---|
+| `GET /internal/reviews` | the transfers waiting, the ones that expire first in front (`limit`) |
+| `GET /internal/transfers/{id}` | one transfer, with every decision about it |
+| `POST /internal/transfers/{id}/approve` | let it through. Needs a `note` that says why |
+| `POST /internal/transfers/{id}/reject` | give the money back. Needs a `note` too |
+
+| Setting | Default | What it does |
+|---|---|---|
+| `TRANSFER_REVIEWERS` | nobody | user IDs that may review, separated by commas |
+| `TRANSFER_REVIEW_TIMEOUT` | `24h` | how long a review can wait before the transfer fails |
+| `TRANSFER_RISK_MAX_COUNT` | `10` | transfers in the count window. One more is refused |
+| `TRANSFER_RISK_COUNT_WINDOW` | `10m` | the count window |
+| `TRANSFER_RISK_MAX_AMOUNT` | `200000` | sent in the amount window, in US cents. More needs a review |
+| `TRANSFER_RISK_AMOUNT_WINDOW` | `24h` | the amount window |
+| `TRANSFER_RISK_REVIEW_ABOVE` | `100000` | one transfer this big needs a review |
+| `TRANSFER_RISK_FIRST_TIME_ABOVE` | `25000` | the most a new wallet or a new recipient gets without a review |
+| `TRANSFER_RISK_NEW_WALLET_AGE` | `24h` | a wallet younger than this is new |
+| `TRANSFER_RISK_USD_RATES` | `KHR=4000` | units of each currency in a US dollar, only for these limits. A currency that isn't here needs a review |
+| `TRANSFER_REDIS_URL` | `redis://localhost:6379/0` | where the counting happens |
+
 ## See what it's doing
 
 | Open | To see |
@@ -295,7 +346,7 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, unsent emails |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, unsent emails, expired reviews |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -316,7 +367,11 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 | `POST /v1/fx/quotes` | a price for converting between two of your wallets | token |
 | `GET /v1/fx/quotes/{id}` | one quote: `open`, `used` or `expired` | token |
 | `POST /v1/fx/conversions` | use a quote | token, `Idempotency-Key` |
-| `POST /v1/transfers` | move money to another wallet | token, `Idempotency-Key` |
+| `POST /v1/transfers` | move money to another wallet. `202` means a person has to approve it first | token, `Idempotency-Key` |
+| `GET /v1/transfers` | the transfers you sent, in pages (`status`, `direction=received`, `limit`, `cursor`) | token |
+| `GET /v1/transfers/{id}` | one transfer, for its sender, and for its receiver once it's completed | token |
+| `POST /v1/transfers/{id}/refunds` | give back a transfer you received (`amount`, or everything that's left) | token, `Idempotency-Key` |
+| `GET /v1/limits` | your transfer limits, and what's left of them | token |
 | `POST /v1/webhooks/endpoints` | add an endpoint (`url`, `event_types`) and get its secret | token |
 | `GET /v1/webhooks/endpoints` | your endpoints, and why one is off | token |
 | `GET`, `PATCH`, `DELETE /v1/webhooks/endpoints/{id}` | see, change or remove one | token |
@@ -336,7 +391,8 @@ internal/
   fx/                exchange rates, spread, fees and rounding
   gateway/           routes, proxy, rate limits, CORS
   notification/      transfer emails, retries and dead letters
-  transfer/          the transfer saga, its worker and gRPC server
+  transfer/          the transfer saga, reviews, refunds, its worker and gRPC server
+    risk/            rules, limits and the counting in Redis
   wallet/            ledger, holds, conversions, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
@@ -364,11 +420,12 @@ Dockerfile           one for all six services
 | `make test-alerts` | the Prometheus config and alert rules |
 | `make images scan` | builds the images, writes an SBOM for each to `dist/`, and fails on a serious vulnerability that has a fix. The first run downloads a database of about 5 GB, kept in the `cnpg-grype-db` volume |
 | `make fuzz` | random page cursors, for 20 seconds |
-| `make loadtest` | 90 seconds of transfers through the running services; start them with `GATEWAY_IP_LIMIT=1000` |
+| `make loadtest` | 90 seconds of transfers through the running services; start them with `GATEWAY_IP_LIMIT=1000` and `TRANSFER_RISK_MAX_COUNT=1000` |
 
 ## Not done yet
 
 - End-to-end tests that run all the services together. Today each package is tested on its own, against real databases in containers.
 - Deposits from a real payment provider. For now, any user can fund their own wallet.
+- Staff roles. For now, `TRANSFER_REVIEWERS` lists who may review transfers.
 - TLS between services.
 - Trusted proxy addresses, so the IP limit works behind a load balancer.

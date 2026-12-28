@@ -11,10 +11,20 @@ import (
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 )
 
-func enqueueFinished(ctx context.Context, q *transferdb.Queries, t Transfer) error {
-	kind := transferevents.TransferCompleted
-	if t.Status == StatusFailed {
+// enqueueMoved announces a transfer that is over, or that waits for a person. The other steps are ours.
+func enqueueMoved(ctx context.Context, q *transferdb.Queries, t Transfer) error {
+	var kind string
+	switch {
+	case t.Status == StatusCompleted && t.RefundOf != nil:
+		kind = transferevents.TransferRefunded
+	case t.Status == StatusCompleted:
+		kind = transferevents.TransferCompleted
+	case t.Status == StatusFailed:
 		kind = transferevents.TransferFailed
+	case t.Status == StatusInReview:
+		kind = transferevents.TransferReviewRequired
+	default:
+		return nil
 	}
 	e, err := events.New(kind, t.ID, transferevents.Transfer{
 		ID:           t.ID,
@@ -24,6 +34,7 @@ func enqueueFinished(ctx context.Context, q *transferdb.Queries, t Transfer) err
 		Amount:       t.Amount,
 		Currency:     t.Currency,
 		FailureCode:  t.FailureCode,
+		RefundOf:     t.RefundOf,
 	})
 	if err != nil {
 		return err

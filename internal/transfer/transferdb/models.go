@@ -18,7 +18,9 @@ type TransferStatus string
 
 const (
 	TransferStatusPending   TransferStatus = "pending"
+	TransferStatusInReview  TransferStatus = "in_review"
 	TransferStatusHeld      TransferStatus = "held"
+	TransferStatusReleasing TransferStatus = "releasing"
 	TransferStatusCompleted TransferStatus = "completed"
 	TransferStatusFailed    TransferStatus = "failed"
 )
@@ -68,18 +70,32 @@ type Outbox struct {
 	TraceContext propagation.MapCarrier
 }
 
+type RiskDecision struct {
+	ID         int64
+	TransferID uuid.UUID
+	Decision   string
+	Findings   []byte
+	Signals    []byte
+	DecidedBy  *uuid.UUID
+	Note       string
+	CreatedAt  time.Time
+}
+
 type Transfer struct {
-	ID             uuid.UUID
-	OwnerID        uuid.UUID
-	IdempotencyKey string
-	FromWalletID   uuid.UUID
-	ToWalletID     uuid.UUID
-	Amount         int64
-	Currency       string
-	Status         TransferStatus
-	FailureCode    string
-	LockedUntil    time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	TraceContext   propagation.MapCarrier
+	ID              uuid.UUID
+	OwnerID         uuid.UUID
+	IdempotencyKey  string
+	FromWalletID    uuid.UUID
+	ToWalletID      uuid.UUID
+	Amount          int64
+	Currency        string
+	Status          TransferStatus
+	FailureCode     string
+	LockedUntil     time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	TraceContext    propagation.MapCarrier
+	ReviewExpiresAt pgtype.Timestamptz
+	ReceiverID      *uuid.UUID
+	RefundOf        *uuid.UUID
 }

@@ -53,8 +53,10 @@ func TestTrustService(t *testing.T) {
 			}
 			ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", "Bearer "+token))
 			var got uuid.UUID
+			var isService bool
 			_, err = verifier.UnaryInterceptor()(ctx, nil, &grpc.UnaryServerInfo{FullMethod: tt.method}, func(ctx context.Context, _ any) (any, error) {
 				got, _ = UserID(ctx)
+				isService = IsService(ctx)
 				return nil, nil
 			})
 			if !errors.Is(err, tt.want) {
@@ -62,6 +64,9 @@ func TestTrustService(t *testing.T) {
 			}
 			if tt.want == nil && got != user {
 				t.Errorf("user = %s, want %s", got, user)
+			}
+			if want := tt.want == nil && tt.signer == service; isService != want {
+				t.Errorf("service = %v, want %v", isService, want)
 			}
 		})
 	}

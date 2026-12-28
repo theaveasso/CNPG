@@ -19,17 +19,18 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WalletService_GetWallet_FullMethodName    = "/wallet.v1.WalletService/GetWallet"
-	WalletService_GetBalance_FullMethodName   = "/wallet.v1.WalletService/GetBalance"
-	WalletService_ListEntries_FullMethodName  = "/wallet.v1.WalletService/ListEntries"
-	WalletService_Deposit_FullMethodName      = "/wallet.v1.WalletService/Deposit"
-	WalletService_CreateQuote_FullMethodName  = "/wallet.v1.WalletService/CreateQuote"
-	WalletService_GetQuote_FullMethodName     = "/wallet.v1.WalletService/GetQuote"
-	WalletService_ConvertQuote_FullMethodName = "/wallet.v1.WalletService/ConvertQuote"
-	WalletService_CreateWallet_FullMethodName = "/wallet.v1.WalletService/CreateWallet"
-	WalletService_PlaceHold_FullMethodName    = "/wallet.v1.WalletService/PlaceHold"
-	WalletService_CaptureHold_FullMethodName  = "/wallet.v1.WalletService/CaptureHold"
-	WalletService_ReleaseHold_FullMethodName  = "/wallet.v1.WalletService/ReleaseHold"
+	WalletService_GetWallet_FullMethodName      = "/wallet.v1.WalletService/GetWallet"
+	WalletService_GetBalance_FullMethodName     = "/wallet.v1.WalletService/GetBalance"
+	WalletService_ListEntries_FullMethodName    = "/wallet.v1.WalletService/ListEntries"
+	WalletService_Deposit_FullMethodName        = "/wallet.v1.WalletService/Deposit"
+	WalletService_CreateQuote_FullMethodName    = "/wallet.v1.WalletService/CreateQuote"
+	WalletService_GetQuote_FullMethodName       = "/wallet.v1.WalletService/GetQuote"
+	WalletService_ConvertQuote_FullMethodName   = "/wallet.v1.WalletService/ConvertQuote"
+	WalletService_CreateWallet_FullMethodName   = "/wallet.v1.WalletService/CreateWallet"
+	WalletService_PlaceHold_FullMethodName      = "/wallet.v1.WalletService/PlaceHold"
+	WalletService_CaptureHold_FullMethodName    = "/wallet.v1.WalletService/CaptureHold"
+	WalletService_ReleaseHold_FullMethodName    = "/wallet.v1.WalletService/ReleaseHold"
+	WalletService_DescribeWallet_FullMethodName = "/wallet.v1.WalletService/DescribeWallet"
 )
 
 // WalletServiceClient is the client API for WalletService service.
@@ -49,6 +50,8 @@ type WalletServiceClient interface {
 	PlaceHold(ctx context.Context, in *PlaceHoldRequest, opts ...grpc.CallOption) (*PlaceHoldResponse, error)
 	CaptureHold(ctx context.Context, in *CaptureHoldRequest, opts ...grpc.CallOption) (*CaptureHoldResponse, error)
 	ReleaseHold(ctx context.Context, in *ReleaseHoldRequest, opts ...grpc.CallOption) (*ReleaseHoldResponse, error)
+	// Anyone's wallet, without its balance. Only a trusted service can ask.
+	DescribeWallet(ctx context.Context, in *DescribeWalletRequest, opts ...grpc.CallOption) (*DescribeWalletResponse, error)
 }
 
 type walletServiceClient struct {
@@ -169,6 +172,16 @@ func (c *walletServiceClient) ReleaseHold(ctx context.Context, in *ReleaseHoldRe
 	return out, nil
 }
 
+func (c *walletServiceClient) DescribeWallet(ctx context.Context, in *DescribeWalletRequest, opts ...grpc.CallOption) (*DescribeWalletResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DescribeWalletResponse)
+	err := c.cc.Invoke(ctx, WalletService_DescribeWallet_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WalletServiceServer is the server API for WalletService service.
 // All implementations must embed UnimplementedWalletServiceServer
 // for forward compatibility.
@@ -186,6 +199,8 @@ type WalletServiceServer interface {
 	PlaceHold(context.Context, *PlaceHoldRequest) (*PlaceHoldResponse, error)
 	CaptureHold(context.Context, *CaptureHoldRequest) (*CaptureHoldResponse, error)
 	ReleaseHold(context.Context, *ReleaseHoldRequest) (*ReleaseHoldResponse, error)
+	// Anyone's wallet, without its balance. Only a trusted service can ask.
+	DescribeWallet(context.Context, *DescribeWalletRequest) (*DescribeWalletResponse, error)
 	mustEmbedUnimplementedWalletServiceServer()
 }
 
@@ -228,6 +243,9 @@ func (UnimplementedWalletServiceServer) CaptureHold(context.Context, *CaptureHol
 }
 func (UnimplementedWalletServiceServer) ReleaseHold(context.Context, *ReleaseHoldRequest) (*ReleaseHoldResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ReleaseHold not implemented")
+}
+func (UnimplementedWalletServiceServer) DescribeWallet(context.Context, *DescribeWalletRequest) (*DescribeWalletResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DescribeWallet not implemented")
 }
 func (UnimplementedWalletServiceServer) mustEmbedUnimplementedWalletServiceServer() {}
 func (UnimplementedWalletServiceServer) testEmbeddedByValue()                       {}
@@ -448,6 +466,24 @@ func _WalletService_ReleaseHold_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WalletService_DescribeWallet_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DescribeWalletRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WalletServiceServer).DescribeWallet(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WalletService_DescribeWallet_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WalletServiceServer).DescribeWallet(ctx, req.(*DescribeWalletRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WalletService_ServiceDesc is the grpc.ServiceDesc for WalletService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -498,6 +534,10 @@ var WalletService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ReleaseHold",
 			Handler:    _WalletService_ReleaseHold_Handler,
+		},
+		{
+			MethodName: "DescribeWallet",
+			Handler:    _WalletService_DescribeWallet_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

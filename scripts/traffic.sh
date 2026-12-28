@@ -1,6 +1,7 @@
 #!/bin/sh
 # Steady traffic through the gateway until Ctrl+C, so Jaeger and the dashboard have something
-# to show: Alice checks her balance, and sends Bob a cent every few seconds.
+# to show: Alice checks her balance, and sends Bob a cent every few seconds. After ten, the
+# risk rules refuse more for a while: start transfer with TRANSFER_RISK_MAX_COUNT=1000 to avoid it.
 set -eu
 api=${API:-http://localhost:8080}
 run=$(date +%s)

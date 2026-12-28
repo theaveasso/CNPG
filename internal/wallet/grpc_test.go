@@ -24,14 +24,18 @@ type holdAPI struct {
 	signer *authn.Signer
 }
 
-func newHoldAPI(t *testing.T, svc *Service) holdAPI {
+func newHoldAPI(t *testing.T, svc *Service, trust ...func(*authn.Verifier) *authn.Verifier) holdAPI {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	signer := authn.NewSigner(key, time.Minute)
-	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), authn.NewVerifier(signer.PublicKey()).UnaryInterceptor())
+	verifier := authn.NewVerifier(signer.PublicKey())
+	for _, fn := range trust {
+		verifier = fn(verifier)
+	}
+	srv := grpcx.NewServer(slog.New(slog.DiscardHandler), verifier.UnaryInterceptor())
 	walletv1.RegisterWalletServiceServer(srv, NewGRPCServer(svc, nil))
 	lis := bufconn.Listen(1 << 20)
 	go srv.Serve(lis)
@@ -160,4 +164,44 @@ func TestHoldAPIRefuses(t *testing.T) {
 		})
 	}
 	wantBalance(t, alice, from.ID.String(), 700)
+}
+
+func TestDescribeWallet(t *testing.T) {
+	t.Parallel()
+	store := NewStore(newTestPool(t))
+	_, bob := newHoldWallet(t, store, 0)
+	_, alice := newHoldWallet(t, store, 0)
+	_, serviceKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	service := authn.NewSigner(serviceKey, time.Minute)
+	users := newHoldAPI(t, NewService(store), func(v *authn.Verifier) *authn.Verifier {
+		return v.TrustService(service.PublicKey(), walletv1.WalletService_DescribeWallet_FullMethodName)
+	})
+	forAlice := holdAPI{Client: users.Client, signer: service}.as(t, alice)
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		id   string
+		want codes.Code
+	}{
+		{"service, for alice", forAlice, bob.ID.String(), codes.OK},
+		{"alice herself", users.as(t, alice), bob.ID.String(), codes.PermissionDenied},
+		{"her own wallet", users.as(t, alice), alice.ID.String(), codes.PermissionDenied},
+		{"unknown wallet", forAlice, uuid.NewString(), codes.InvalidArgument},
+		{"not a uuid", forAlice, "one", codes.InvalidArgument},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := users.DescribeWallet(tt.ctx, &walletv1.DescribeWalletRequest{WalletId: tt.id})
+			if status.Code(err) != tt.want {
+				t.Fatalf("err = %v, want %s", err, tt.want)
+			}
+			if err == nil && resp.GetWallet().GetOwnerId() != bob.OwnerID.String() {
+				t.Errorf("owner = %s, want %s", resp.GetWallet().GetOwnerId(), bob.OwnerID)
+			}
+		})
+	}
 }

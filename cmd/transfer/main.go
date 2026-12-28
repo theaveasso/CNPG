@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/redis"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
@@ -122,7 +124,21 @@ func run() error {
 	}
 	defer wallet.Close()
 
-	svc := transfer.NewService(pool, wallet, authn.NewSigner(privKey, serviceTokenTTL))
+	rdb, err := redis.NewClient(cfg.RedisURL)
+	if err != nil {
+		return err
+	}
+	defer rdb.Close()
+
+	svc := transfer.NewService(pool, wallet, authn.NewSigner(privKey, serviceTokenTTL), transfer.Options{
+		Redis:         rdb,
+		Limits:        cfg.Limits,
+		Rates:         cfg.Rates,
+		ReviewTimeout: cfg.ReviewTimeout,
+	})
+	if len(cfg.Reviewers) == 0 {
+		logger.Warn("TRANSFER_REVIEWERS is empty: nobody can approve a risky transfer, so it fails after the timeout", "timeout", cfg.ReviewTimeout)
+	}
 
 	workCtx, stopWork := context.WithCancel(context.Background())
 	var work sync.WaitGroup
@@ -133,9 +149,10 @@ func run() error {
 		work.Wait()
 	}()
 
+	verifier := authn.NewVerifier(pubKey)
 	srv := grpcx.NewServer(
 		logger,
-		authn.NewVerifier(pubKey).UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
+		verifier.UnaryInterceptor(healthpb.Health_ServiceDesc.ServiceName),
 	)
 	transferv1.RegisterTransferServiceServer(srv, transfer.NewGRPCServer(svc))
 	healthSrv := grpchealth.NewServer()
@@ -144,15 +161,21 @@ func run() error {
 		reflection.Register(srv)
 	}
 
-	// Without NATS, transfers still run: their events wait in the outbox.
+	// Without NATS, transfers still run: their events wait in the outbox. Without Redis, Postgres counts.
 	probes := health.New(logger,
 		health.Require("postgres", pool.Ping),
 		health.Optional("nats", natsx.Connected(nc)),
+		health.Optional("redis", func(ctx context.Context) error { return rdb.Ping(ctx).Err() }),
 	)
+	reviews := transfer.NewReviewHandler(svc, verifier, cfg.Reviewers, logger)
+	internal := func(mux *http.ServeMux) {
+		probes.Register(mux)
+		mux.Handle("/internal/", reviews)
+	}
 	context.AfterFunc(ctx, healthSrv.Shutdown)
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
-		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, probes.Register), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, internal), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "metrics", cfg.MetricsAddr)

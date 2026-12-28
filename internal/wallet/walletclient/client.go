@@ -17,6 +17,7 @@ const serviceConfig = `{
 		"name": [
 			{"service": "wallet.v1.WalletService", "method": "GetWallet"},
 			{"service": "wallet.v1.WalletService", "method": "GetBalance"},
+			{"service": "wallet.v1.WalletService", "method": "DescribeWallet"},
 			{"service": "wallet.v1.WalletService", "method": "ListEntries"},
 			{"service": "wallet.v1.WalletService", "method": "CreateQuote"},
 			{"service": "wallet.v1.WalletService", "method": "GetQuote"}

@@ -130,6 +130,7 @@ func run() error {
 		walletv1.WalletService_PlaceHold_FullMethodName,
 		walletv1.WalletService_CaptureHold_FullMethodName,
 		walletv1.WalletService_ReleaseHold_FullMethodName,
+		walletv1.WalletService_DescribeWallet_FullMethodName,
 	)
 
 	walletStore := wallet.NewStore(pgpool)

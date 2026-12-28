@@ -10,16 +10,20 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/redis"
+	"github.com/theaveasso/cnpg/internal/transfer/risk"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 var errDown = status.Error(codes.Unavailable, "wallet is down")
@@ -30,6 +34,7 @@ type fault struct {
 }
 
 type fakeHold struct {
+	from   string
 	amount int64
 	status string
 }
@@ -41,10 +46,28 @@ type fakeWallet struct {
 	bobClosed bool
 	holds     map[string]*fakeHold
 	fault     fault
+
+	bobID     uuid.UUID
+	bobWallet string
+	bobSince  time.Time
 }
 
 func newFakeWallet(balance int64) *fakeWallet {
-	return &fakeWallet{alice: balance, holds: map[string]*fakeHold{}}
+	return &fakeWallet{alice: balance, holds: map[string]*fakeHold{}, bobID: uuid.New(), bobSince: time.Now().AddDate(-1, 0, 0)}
+}
+
+func (w *fakeWallet) balance(wallet string) *int64 {
+	if wallet == w.bobWallet {
+		return &w.bob
+	}
+	return &w.alice
+}
+
+func (w *fakeWallet) DescribeWallet(_ context.Context, req *walletv1.DescribeWalletRequest, _ ...grpc.CallOption) (*walletv1.DescribeWalletResponse, error) {
+	resp := &walletv1.DescribeWalletResponse{Wallet: &walletv1.Wallet{
+		Id: req.GetWalletId(), OwnerId: w.bobID.String(), Currency: "USD", CreateTime: timestamppb.New(w.bobSince),
+	}}
+	return resp, w.do("describe", func() error { return nil })
 }
 
 func (w *fakeWallet) do(call string, work func() error) error {
@@ -67,11 +90,12 @@ func (w *fakeWallet) PlaceHold(_ context.Context, req *walletv1.PlaceHoldRequest
 			return nil
 		}
 		amount := req.GetAmount().GetAmountMinor()
-		if w.alice < amount {
+		balance := w.balance(req.GetWalletId())
+		if *balance < amount {
 			return grpcx.ToStatus(apperr.NewRule("insufficient_funds", "insufficient funds")).Err()
 		}
-		w.alice -= amount
-		w.holds[req.GetHoldId()] = &fakeHold{amount: amount, status: "held"}
+		*balance -= amount
+		w.holds[req.GetHoldId()] = &fakeHold{from: req.GetWalletId(), amount: amount, status: "held"}
 		return nil
 	})
 }
@@ -81,28 +105,34 @@ func (w *fakeWallet) CaptureHold(_ context.Context, req *walletv1.CaptureHoldReq
 		if w.bobClosed {
 			return status.Error(codes.InvalidArgument, "no such wallet")
 		}
-		return w.settle(req.GetHoldId(), "captured", &w.bob)
+		if w.bobWallet == "" {
+			w.bobWallet = req.GetToWalletId()
+		}
+		return w.settle(req.GetHoldId(), "captured", req.GetToWalletId())
 	})
 }
 
 func (w *fakeWallet) ReleaseHold(_ context.Context, req *walletv1.ReleaseHoldRequest, _ ...grpc.CallOption) (*walletv1.ReleaseHoldResponse, error) {
 	return &walletv1.ReleaseHoldResponse{}, w.do("release", func() error {
-		return w.settle(req.GetHoldId(), "released", &w.alice)
+		return w.settle(req.GetHoldId(), "released", "")
 	})
 }
 
-func (w *fakeWallet) settle(id, to string, balance *int64) error {
+func (w *fakeWallet) settle(id, status, wallet string) error {
 	h := w.holds[id]
 	switch {
 	case h == nil:
-		return status.Error(codes.NotFound, "hold not found")
-	case h.status == to:
+		return grpcx.ToStatus(apperr.ErrNotFound).Err()
+	case h.status == status:
 		return nil
 	case h.status != "held":
-		return status.Error(codes.AlreadyExists, "hold already settled another way")
+		return grpcx.ToStatus(apperr.ErrConflict).Err()
 	}
-	h.status = to
-	*balance += h.amount
+	if wallet == "" {
+		wallet = h.from
+	}
+	h.status = status
+	*w.balance(wallet) += h.amount
 	return nil
 }
 
@@ -128,6 +158,21 @@ func newTestPool(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
+// warm opens every connection first, so concurrent work really overlaps in the database.
+func warm(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	conns := make([]*pgxpool.Conn, pool.Config().MaxConns)
+	for i := range conns {
+		var err error
+		if conns[i], err = pool.Acquire(t.Context()); err != nil {
+			t.Fatalf("warm up: %v", err)
+		}
+	}
+	for _, c := range conns {
+		c.Release()
+	}
+}
+
 func newSigner(t *testing.T) *authn.Signer {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(nil)
@@ -135,6 +180,26 @@ func newSigner(t *testing.T) *authn.Signer {
 		t.Fatalf("generate key: %v", err)
 	}
 	return authn.NewSigner(key, time.Minute)
+}
+
+func testOptions(t *testing.T) Options {
+	t.Helper()
+	return Options{
+		Redis:         newTestRedis(t, redisURL),
+		Limits:        risk.DefaultLimits(),
+		Rates:         risk.DefaultRates(),
+		ReviewTimeout: time.Hour,
+	}
+}
+
+func newTestRedis(t *testing.T, url string) *goredis.Client {
+	t.Helper()
+	rdb, err := redis.NewClient(url)
+	if err != nil {
+		t.Fatalf("redis: %v", err)
+	}
+	t.Cleanup(func() { rdb.Close() })
+	return rdb
 }
 
 func newRequest(amount int64) Request {
@@ -163,7 +228,7 @@ func TestCreate(t *testing.T) {
 			t.Parallel()
 			w := newFakeWallet(1000)
 			w.bobClosed = tt.bobClosed
-			svc := NewService(pool, w, newSigner(t))
+			svc := NewService(pool, w, newSigner(t), testOptions(t))
 			owner, req := uuid.New(), newRequest(tt.amount)
 
 			for range 2 {
@@ -207,6 +272,7 @@ func TestCreateResumesAfterFault(t *testing.T) {
 		{"hold answer is lost", fault{"place", true}, false, StatusCompleted, 700, 300},
 		{"capture never arrives", fault{"capture", false}, false, StatusCompleted, 700, 300},
 		{"capture answer is lost", fault{"capture", true}, false, StatusCompleted, 700, 300},
+		{"receiver is not found out", fault{"describe", false}, false, StatusCompleted, 700, 300},
 		{"release never arrives", fault{"release", false}, true, StatusFailed, 1000, 0},
 		{"release answer is lost", fault{"release", true}, true, StatusFailed, 1000, 0},
 	}
@@ -215,7 +281,7 @@ func TestCreateResumesAfterFault(t *testing.T) {
 			t.Parallel()
 			w := newFakeWallet(1000)
 			w.fault, w.bobClosed = tt.fault, tt.bobClosed
-			svc := NewService(pool, w, newSigner(t))
+			svc := NewService(pool, w, newSigner(t), testOptions(t))
 			owner, req := uuid.New(), newRequest(300)
 
 			if _, err := svc.Create(t.Context(), owner, "key-1", req); status.Code(err) != codes.Unavailable {
@@ -237,7 +303,7 @@ func TestCreateResumesAfterFault(t *testing.T) {
 func TestCreateSameKeyConcurrent(t *testing.T) {
 	t.Parallel()
 	w := newFakeWallet(1000)
-	svc := NewService(newTestPool(t), w, newSigner(t))
+	svc := NewService(newTestPool(t), w, newSigner(t), testOptions(t))
 	owner, req := uuid.New(), newRequest(300)
 
 	var wg sync.WaitGroup
@@ -255,7 +321,7 @@ func TestCreateSameKeyConcurrent(t *testing.T) {
 func TestCreateKeys(t *testing.T) {
 	t.Parallel()
 	w := newFakeWallet(1000)
-	svc := NewService(newTestPool(t), w, newSigner(t))
+	svc := NewService(newTestPool(t), w, newSigner(t), testOptions(t))
 	owner, req := uuid.New(), newRequest(300)
 	if _, err := svc.Create(t.Context(), owner, "key-1", req); err != nil {
 		t.Fatalf("create: %v", err)
@@ -279,7 +345,7 @@ func TestCreateKeys(t *testing.T) {
 
 func TestCreateInvalid(t *testing.T) {
 	t.Parallel()
-	svc := NewService(newTestPool(t), newFakeWallet(1000), newSigner(t))
+	svc := NewService(newTestPool(t), newFakeWallet(1000), newSigner(t), testOptions(t))
 	from, to := uuid.NewString(), uuid.NewString()
 
 	tests := []struct {

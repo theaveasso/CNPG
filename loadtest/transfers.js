@@ -1,6 +1,7 @@
 // A load test of transfers, through the gateway, the way clients call it.
 // setup() signs up 50 users from one address, so start the services with
-// GATEWAY_IP_LIMIT=1000 first. Then transfers arrive at a set rate, however
+// GATEWAY_IP_LIMIT=1000 first, and TRANSFER_RISK_MAX_COUNT=1000, because each
+// user sends more than the usual limit. Then transfers arrive at a set rate, however
 // slowly we answer: an open model, like real traffic.
 import http from 'k6/http';
 import { check, fail } from 'k6';

@@ -1799,6 +1799,94 @@ func (x *ReleaseHoldResponse) GetHold() *Hold {
 	return nil
 }
 
+type DescribeWalletRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WalletId      string                 `protobuf:"bytes,1,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DescribeWalletRequest) Reset() {
+	*x = DescribeWalletRequest{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeWalletRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeWalletRequest) ProtoMessage() {}
+
+func (x *DescribeWalletRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeWalletRequest.ProtoReflect.Descriptor instead.
+func (*DescribeWalletRequest) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DescribeWalletRequest) GetWalletId() string {
+	if x != nil {
+		return x.WalletId
+	}
+	return ""
+}
+
+type DescribeWalletResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Wallet        *Wallet                `protobuf:"bytes,1,opt,name=wallet,proto3" json:"wallet,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DescribeWalletResponse) Reset() {
+	*x = DescribeWalletResponse{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DescribeWalletResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DescribeWalletResponse) ProtoMessage() {}
+
+func (x *DescribeWalletResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DescribeWalletResponse.ProtoReflect.Descriptor instead.
+func (*DescribeWalletResponse) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DescribeWalletResponse) GetWallet() *Wallet {
+	if x != nil {
+		return x.Wallet
+	}
+	return nil
+}
+
 var File_wallet_v1_wallet_proto protoreflect.FileDescriptor
 
 const file_wallet_v1_wallet_proto_rawDesc = "" +
@@ -1921,7 +2009,11 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\x12ReleaseHoldRequest\x12\x17\n" +
 	"\ahold_id\x18\x01 \x01(\tR\x06holdId\":\n" +
 	"\x13ReleaseHoldResponse\x12#\n" +
-	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold*s\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"4\n" +
+	"\x15DescribeWalletRequest\x12\x1b\n" +
+	"\twallet_id\x18\x01 \x01(\tR\bwalletId\"C\n" +
+	"\x16DescribeWalletResponse\x12)\n" +
+	"\x06wallet\x18\x01 \x01(\v2\x11.wallet.v1.WalletR\x06wallet*s\n" +
 	"\vQuoteStatus\x12\x1c\n" +
 	"\x18QUOTE_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11QUOTE_STATUS_OPEN\x10\x01\x12\x15\n" +
@@ -1936,7 +2028,7 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\x17HOLD_STATUS_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10HOLD_STATUS_HELD\x10\x01\x12\x18\n" +
 	"\x14HOLD_STATUS_CAPTURED\x10\x02\x12\x18\n" +
-	"\x14HOLD_STATUS_RELEASED\x10\x032\xcb\x06\n" +
+	"\x14HOLD_STATUS_RELEASED\x10\x032\xa2\a\n" +
 	"\rWalletService\x12F\n" +
 	"\tGetWallet\x12\x1b.wallet.v1.GetWalletRequest\x1a\x1c.wallet.v1.GetWalletResponse\x12I\n" +
 	"\n" +
@@ -1949,7 +2041,8 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\fCreateWallet\x12\x1e.wallet.v1.CreateWalletRequest\x1a\x1f.wallet.v1.CreateWalletResponse\x12F\n" +
 	"\tPlaceHold\x12\x1b.wallet.v1.PlaceHoldRequest\x1a\x1c.wallet.v1.PlaceHoldResponse\x12L\n" +
 	"\vCaptureHold\x12\x1d.wallet.v1.CaptureHoldRequest\x1a\x1e.wallet.v1.CaptureHoldResponse\x12L\n" +
-	"\vReleaseHold\x12\x1d.wallet.v1.ReleaseHoldRequest\x1a\x1e.wallet.v1.ReleaseHoldResponseB\x94\x01\n" +
+	"\vReleaseHold\x12\x1d.wallet.v1.ReleaseHoldRequest\x1a\x1e.wallet.v1.ReleaseHoldResponse\x12U\n" +
+	"\x0eDescribeWallet\x12 .wallet.v1.DescribeWalletRequest\x1a!.wallet.v1.DescribeWalletResponseB\x94\x01\n" +
 	"\rcom.wallet.v1B\vWalletProtoP\x01Z1github.com/theaveasso/cnpg/gen/wallet/v1;walletv1\xa2\x02\x03WXX\xaa\x02\tWallet.V1\xca\x02\tWallet\\V1\xe2\x02\x15Wallet\\V1\\GPBMetadata\xea\x02\n" +
 	"Wallet::V1b\x06proto3"
 
@@ -1966,49 +2059,51 @@ func file_wallet_v1_wallet_proto_rawDescGZIP() []byte {
 }
 
 var file_wallet_v1_wallet_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_wallet_v1_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_wallet_v1_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_wallet_v1_wallet_proto_goTypes = []any{
-	(QuoteStatus)(0),              // 0: wallet.v1.QuoteStatus
-	(EntryDirection)(0),           // 1: wallet.v1.EntryDirection
-	(HoldStatus)(0),               // 2: wallet.v1.HoldStatus
-	(*Money)(nil),                 // 3: wallet.v1.Money
-	(*Wallet)(nil),                // 4: wallet.v1.Wallet
-	(*GetWalletRequest)(nil),      // 5: wallet.v1.GetWalletRequest
-	(*GetWalletResponse)(nil),     // 6: wallet.v1.GetWalletResponse
-	(*GetBalanceRequest)(nil),     // 7: wallet.v1.GetBalanceRequest
-	(*GetBalanceResponse)(nil),    // 8: wallet.v1.GetBalanceResponse
-	(*DepositRequest)(nil),        // 9: wallet.v1.DepositRequest
-	(*DepositResponse)(nil),       // 10: wallet.v1.DepositResponse
-	(*ExchangeRate)(nil),          // 11: wallet.v1.ExchangeRate
-	(*Quote)(nil),                 // 12: wallet.v1.Quote
-	(*CreateQuoteRequest)(nil),    // 13: wallet.v1.CreateQuoteRequest
-	(*CreateQuoteResponse)(nil),   // 14: wallet.v1.CreateQuoteResponse
-	(*GetQuoteRequest)(nil),       // 15: wallet.v1.GetQuoteRequest
-	(*GetQuoteResponse)(nil),      // 16: wallet.v1.GetQuoteResponse
-	(*ConvertQuoteRequest)(nil),   // 17: wallet.v1.ConvertQuoteRequest
-	(*ConvertQuoteResponse)(nil),  // 18: wallet.v1.ConvertQuoteResponse
-	(*Entry)(nil),                 // 19: wallet.v1.Entry
-	(*ListEntriesRequest)(nil),    // 20: wallet.v1.ListEntriesRequest
-	(*ListEntriesResponse)(nil),   // 21: wallet.v1.ListEntriesResponse
-	(*CreateWalletRequest)(nil),   // 22: wallet.v1.CreateWalletRequest
-	(*CreateWalletResponse)(nil),  // 23: wallet.v1.CreateWalletResponse
-	(*Hold)(nil),                  // 24: wallet.v1.Hold
-	(*PlaceHoldRequest)(nil),      // 25: wallet.v1.PlaceHoldRequest
-	(*PlaceHoldResponse)(nil),     // 26: wallet.v1.PlaceHoldResponse
-	(*CaptureHoldRequest)(nil),    // 27: wallet.v1.CaptureHoldRequest
-	(*CaptureHoldResponse)(nil),   // 28: wallet.v1.CaptureHoldResponse
-	(*ReleaseHoldRequest)(nil),    // 29: wallet.v1.ReleaseHoldRequest
-	(*ReleaseHoldResponse)(nil),   // 30: wallet.v1.ReleaseHoldResponse
-	(*timestamppb.Timestamp)(nil), // 31: google.protobuf.Timestamp
+	(QuoteStatus)(0),               // 0: wallet.v1.QuoteStatus
+	(EntryDirection)(0),            // 1: wallet.v1.EntryDirection
+	(HoldStatus)(0),                // 2: wallet.v1.HoldStatus
+	(*Money)(nil),                  // 3: wallet.v1.Money
+	(*Wallet)(nil),                 // 4: wallet.v1.Wallet
+	(*GetWalletRequest)(nil),       // 5: wallet.v1.GetWalletRequest
+	(*GetWalletResponse)(nil),      // 6: wallet.v1.GetWalletResponse
+	(*GetBalanceRequest)(nil),      // 7: wallet.v1.GetBalanceRequest
+	(*GetBalanceResponse)(nil),     // 8: wallet.v1.GetBalanceResponse
+	(*DepositRequest)(nil),         // 9: wallet.v1.DepositRequest
+	(*DepositResponse)(nil),        // 10: wallet.v1.DepositResponse
+	(*ExchangeRate)(nil),           // 11: wallet.v1.ExchangeRate
+	(*Quote)(nil),                  // 12: wallet.v1.Quote
+	(*CreateQuoteRequest)(nil),     // 13: wallet.v1.CreateQuoteRequest
+	(*CreateQuoteResponse)(nil),    // 14: wallet.v1.CreateQuoteResponse
+	(*GetQuoteRequest)(nil),        // 15: wallet.v1.GetQuoteRequest
+	(*GetQuoteResponse)(nil),       // 16: wallet.v1.GetQuoteResponse
+	(*ConvertQuoteRequest)(nil),    // 17: wallet.v1.ConvertQuoteRequest
+	(*ConvertQuoteResponse)(nil),   // 18: wallet.v1.ConvertQuoteResponse
+	(*Entry)(nil),                  // 19: wallet.v1.Entry
+	(*ListEntriesRequest)(nil),     // 20: wallet.v1.ListEntriesRequest
+	(*ListEntriesResponse)(nil),    // 21: wallet.v1.ListEntriesResponse
+	(*CreateWalletRequest)(nil),    // 22: wallet.v1.CreateWalletRequest
+	(*CreateWalletResponse)(nil),   // 23: wallet.v1.CreateWalletResponse
+	(*Hold)(nil),                   // 24: wallet.v1.Hold
+	(*PlaceHoldRequest)(nil),       // 25: wallet.v1.PlaceHoldRequest
+	(*PlaceHoldResponse)(nil),      // 26: wallet.v1.PlaceHoldResponse
+	(*CaptureHoldRequest)(nil),     // 27: wallet.v1.CaptureHoldRequest
+	(*CaptureHoldResponse)(nil),    // 28: wallet.v1.CaptureHoldResponse
+	(*ReleaseHoldRequest)(nil),     // 29: wallet.v1.ReleaseHoldRequest
+	(*ReleaseHoldResponse)(nil),    // 30: wallet.v1.ReleaseHoldResponse
+	(*DescribeWalletRequest)(nil),  // 31: wallet.v1.DescribeWalletRequest
+	(*DescribeWalletResponse)(nil), // 32: wallet.v1.DescribeWalletResponse
+	(*timestamppb.Timestamp)(nil),  // 33: google.protobuf.Timestamp
 }
 var file_wallet_v1_wallet_proto_depIdxs = []int32{
-	31, // 0: wallet.v1.Wallet.create_time:type_name -> google.protobuf.Timestamp
+	33, // 0: wallet.v1.Wallet.create_time:type_name -> google.protobuf.Timestamp
 	4,  // 1: wallet.v1.GetWalletResponse.wallet:type_name -> wallet.v1.Wallet
 	3,  // 2: wallet.v1.GetBalanceResponse.balance:type_name -> wallet.v1.Money
 	3,  // 3: wallet.v1.DepositRequest.amount:type_name -> wallet.v1.Money
 	3,  // 4: wallet.v1.DepositResponse.amount:type_name -> wallet.v1.Money
-	31, // 5: wallet.v1.DepositResponse.create_time:type_name -> google.protobuf.Timestamp
-	31, // 6: wallet.v1.ExchangeRate.as_of_time:type_name -> google.protobuf.Timestamp
+	33, // 5: wallet.v1.DepositResponse.create_time:type_name -> google.protobuf.Timestamp
+	33, // 6: wallet.v1.ExchangeRate.as_of_time:type_name -> google.protobuf.Timestamp
 	0,  // 7: wallet.v1.Quote.status:type_name -> wallet.v1.QuoteStatus
 	3,  // 8: wallet.v1.Quote.sell:type_name -> wallet.v1.Money
 	3,  // 9: wallet.v1.Quote.buy:type_name -> wallet.v1.Money
@@ -2016,51 +2111,54 @@ var file_wallet_v1_wallet_proto_depIdxs = []int32{
 	3,  // 11: wallet.v1.Quote.total:type_name -> wallet.v1.Money
 	3,  // 12: wallet.v1.Quote.spread:type_name -> wallet.v1.Money
 	11, // 13: wallet.v1.Quote.rate:type_name -> wallet.v1.ExchangeRate
-	31, // 14: wallet.v1.Quote.create_time:type_name -> google.protobuf.Timestamp
-	31, // 15: wallet.v1.Quote.expire_time:type_name -> google.protobuf.Timestamp
+	33, // 14: wallet.v1.Quote.create_time:type_name -> google.protobuf.Timestamp
+	33, // 15: wallet.v1.Quote.expire_time:type_name -> google.protobuf.Timestamp
 	12, // 16: wallet.v1.CreateQuoteResponse.quote:type_name -> wallet.v1.Quote
 	12, // 17: wallet.v1.GetQuoteResponse.quote:type_name -> wallet.v1.Quote
 	12, // 18: wallet.v1.ConvertQuoteResponse.quote:type_name -> wallet.v1.Quote
 	1,  // 19: wallet.v1.Entry.direction:type_name -> wallet.v1.EntryDirection
 	3,  // 20: wallet.v1.Entry.amount:type_name -> wallet.v1.Money
-	31, // 21: wallet.v1.Entry.create_time:type_name -> google.protobuf.Timestamp
+	33, // 21: wallet.v1.Entry.create_time:type_name -> google.protobuf.Timestamp
 	19, // 22: wallet.v1.ListEntriesResponse.entries:type_name -> wallet.v1.Entry
 	4,  // 23: wallet.v1.CreateWalletResponse.wallet:type_name -> wallet.v1.Wallet
 	3,  // 24: wallet.v1.Hold.amount:type_name -> wallet.v1.Money
 	2,  // 25: wallet.v1.Hold.status:type_name -> wallet.v1.HoldStatus
-	31, // 26: wallet.v1.Hold.create_time:type_name -> google.protobuf.Timestamp
-	31, // 27: wallet.v1.Hold.expire_time:type_name -> google.protobuf.Timestamp
+	33, // 26: wallet.v1.Hold.create_time:type_name -> google.protobuf.Timestamp
+	33, // 27: wallet.v1.Hold.expire_time:type_name -> google.protobuf.Timestamp
 	3,  // 28: wallet.v1.PlaceHoldRequest.amount:type_name -> wallet.v1.Money
 	24, // 29: wallet.v1.PlaceHoldResponse.hold:type_name -> wallet.v1.Hold
 	24, // 30: wallet.v1.CaptureHoldResponse.hold:type_name -> wallet.v1.Hold
 	24, // 31: wallet.v1.ReleaseHoldResponse.hold:type_name -> wallet.v1.Hold
-	5,  // 32: wallet.v1.WalletService.GetWallet:input_type -> wallet.v1.GetWalletRequest
-	7,  // 33: wallet.v1.WalletService.GetBalance:input_type -> wallet.v1.GetBalanceRequest
-	20, // 34: wallet.v1.WalletService.ListEntries:input_type -> wallet.v1.ListEntriesRequest
-	9,  // 35: wallet.v1.WalletService.Deposit:input_type -> wallet.v1.DepositRequest
-	13, // 36: wallet.v1.WalletService.CreateQuote:input_type -> wallet.v1.CreateQuoteRequest
-	15, // 37: wallet.v1.WalletService.GetQuote:input_type -> wallet.v1.GetQuoteRequest
-	17, // 38: wallet.v1.WalletService.ConvertQuote:input_type -> wallet.v1.ConvertQuoteRequest
-	22, // 39: wallet.v1.WalletService.CreateWallet:input_type -> wallet.v1.CreateWalletRequest
-	25, // 40: wallet.v1.WalletService.PlaceHold:input_type -> wallet.v1.PlaceHoldRequest
-	27, // 41: wallet.v1.WalletService.CaptureHold:input_type -> wallet.v1.CaptureHoldRequest
-	29, // 42: wallet.v1.WalletService.ReleaseHold:input_type -> wallet.v1.ReleaseHoldRequest
-	6,  // 43: wallet.v1.WalletService.GetWallet:output_type -> wallet.v1.GetWalletResponse
-	8,  // 44: wallet.v1.WalletService.GetBalance:output_type -> wallet.v1.GetBalanceResponse
-	21, // 45: wallet.v1.WalletService.ListEntries:output_type -> wallet.v1.ListEntriesResponse
-	10, // 46: wallet.v1.WalletService.Deposit:output_type -> wallet.v1.DepositResponse
-	14, // 47: wallet.v1.WalletService.CreateQuote:output_type -> wallet.v1.CreateQuoteResponse
-	16, // 48: wallet.v1.WalletService.GetQuote:output_type -> wallet.v1.GetQuoteResponse
-	18, // 49: wallet.v1.WalletService.ConvertQuote:output_type -> wallet.v1.ConvertQuoteResponse
-	23, // 50: wallet.v1.WalletService.CreateWallet:output_type -> wallet.v1.CreateWalletResponse
-	26, // 51: wallet.v1.WalletService.PlaceHold:output_type -> wallet.v1.PlaceHoldResponse
-	28, // 52: wallet.v1.WalletService.CaptureHold:output_type -> wallet.v1.CaptureHoldResponse
-	30, // 53: wallet.v1.WalletService.ReleaseHold:output_type -> wallet.v1.ReleaseHoldResponse
-	43, // [43:54] is the sub-list for method output_type
-	32, // [32:43] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	4,  // 32: wallet.v1.DescribeWalletResponse.wallet:type_name -> wallet.v1.Wallet
+	5,  // 33: wallet.v1.WalletService.GetWallet:input_type -> wallet.v1.GetWalletRequest
+	7,  // 34: wallet.v1.WalletService.GetBalance:input_type -> wallet.v1.GetBalanceRequest
+	20, // 35: wallet.v1.WalletService.ListEntries:input_type -> wallet.v1.ListEntriesRequest
+	9,  // 36: wallet.v1.WalletService.Deposit:input_type -> wallet.v1.DepositRequest
+	13, // 37: wallet.v1.WalletService.CreateQuote:input_type -> wallet.v1.CreateQuoteRequest
+	15, // 38: wallet.v1.WalletService.GetQuote:input_type -> wallet.v1.GetQuoteRequest
+	17, // 39: wallet.v1.WalletService.ConvertQuote:input_type -> wallet.v1.ConvertQuoteRequest
+	22, // 40: wallet.v1.WalletService.CreateWallet:input_type -> wallet.v1.CreateWalletRequest
+	25, // 41: wallet.v1.WalletService.PlaceHold:input_type -> wallet.v1.PlaceHoldRequest
+	27, // 42: wallet.v1.WalletService.CaptureHold:input_type -> wallet.v1.CaptureHoldRequest
+	29, // 43: wallet.v1.WalletService.ReleaseHold:input_type -> wallet.v1.ReleaseHoldRequest
+	31, // 44: wallet.v1.WalletService.DescribeWallet:input_type -> wallet.v1.DescribeWalletRequest
+	6,  // 45: wallet.v1.WalletService.GetWallet:output_type -> wallet.v1.GetWalletResponse
+	8,  // 46: wallet.v1.WalletService.GetBalance:output_type -> wallet.v1.GetBalanceResponse
+	21, // 47: wallet.v1.WalletService.ListEntries:output_type -> wallet.v1.ListEntriesResponse
+	10, // 48: wallet.v1.WalletService.Deposit:output_type -> wallet.v1.DepositResponse
+	14, // 49: wallet.v1.WalletService.CreateQuote:output_type -> wallet.v1.CreateQuoteResponse
+	16, // 50: wallet.v1.WalletService.GetQuote:output_type -> wallet.v1.GetQuoteResponse
+	18, // 51: wallet.v1.WalletService.ConvertQuote:output_type -> wallet.v1.ConvertQuoteResponse
+	23, // 52: wallet.v1.WalletService.CreateWallet:output_type -> wallet.v1.CreateWalletResponse
+	26, // 53: wallet.v1.WalletService.PlaceHold:output_type -> wallet.v1.PlaceHoldResponse
+	28, // 54: wallet.v1.WalletService.CaptureHold:output_type -> wallet.v1.CaptureHoldResponse
+	30, // 55: wallet.v1.WalletService.ReleaseHold:output_type -> wallet.v1.ReleaseHoldResponse
+	32, // 56: wallet.v1.WalletService.DescribeWallet:output_type -> wallet.v1.DescribeWalletResponse
+	45, // [45:57] is the sub-list for method output_type
+	33, // [33:45] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_wallet_v1_wallet_proto_init() }
@@ -2074,7 +2172,7 @@ func file_wallet_v1_wallet_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wallet_v1_wallet_proto_rawDesc), len(file_wallet_v1_wallet_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   28,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

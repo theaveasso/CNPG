@@ -53,6 +53,17 @@ groups:
         annotations:
           summary: "Conversions are refused: no provider has a fresh exchange rate"
 
+      - alert: ReviewsExpired
+        expr: increase(risk_decisions_total{decision="expire"}[1h]) > 0
+        annotations:
+          summary: "Nobody reviewed some transfers in time, so they failed"
+
+      - alert: VelocityWithoutRedis
+        expr: increase(risk_velocity_fallbacks_total[5m]) > 0
+        for: 2m
+        annotations:
+          summary: "Transfer can't reach Redis: Postgres is counting for the risk rules"
+
       - alert: NewDeadLetters
         expr: increase(notification_dead_letters_total[10m]) > 0
         annotations:

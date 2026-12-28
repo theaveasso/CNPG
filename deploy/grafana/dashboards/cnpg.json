@@ -44,6 +44,10 @@
     {"title": "p99 RPC latency", "type": "timeseries",
      "gridPos": {"x": 12, "y": 17, "w": 12, "h": 8}, "fieldConfig": {"defaults": {"unit": "s"}},
      "targets": [{"legendFormat": "{{method}}", "expr":
-      "histogram_quantile(0.99, sum by (le, method) (rate(rpc_duration_seconds_bucket[1m])))"}]}
+      "histogram_quantile(0.99, sum by (le, method) (rate(rpc_duration_seconds_bucket[1m])))"}]},
+    {"title": "Risk decisions, last 5 minutes", "type": "timeseries",
+     "gridPos": {"x": 0, "y": 25, "w": 24, "h": 8},
+     "targets": [{"legendFormat": "{{decision}}", "expr":
+      "sum by (decision) (increase(risk_decisions_total[5m]))"}]}
   ]
 }

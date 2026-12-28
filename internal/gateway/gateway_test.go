@@ -49,6 +49,7 @@ func TestErrorsFromWallet(t *testing.T) {
 		{"not found", apperr.ErrNotFound, 404, "not_found"},
 		{"conflict", apperr.ErrConflict, 409, "conflict"},
 		{"unauthenticated", apperr.ErrUnauthenticated, 401, "unauthenticated"},
+		{"forbidden", apperr.ErrForbidden, 403, "forbidden"},
 		{"key required", idempotency.ErrKeyRequired, 422, "idempotency_key_required"},
 		{"key reused", idempotency.ErrKeyReused, 422, "idempotency_key_reused"},
 		{"in progress", idempotency.ErrInProgress, 409, "request_in_progress"},

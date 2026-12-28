@@ -30,6 +30,8 @@ const (
 	TransferStatus_TRANSFER_STATUS_HELD        TransferStatus = 2
 	TransferStatus_TRANSFER_STATUS_COMPLETED   TransferStatus = 3
 	TransferStatus_TRANSFER_STATUS_FAILED      TransferStatus = 4
+	TransferStatus_TRANSFER_STATUS_IN_REVIEW   TransferStatus = 5
+	TransferStatus_TRANSFER_STATUS_RELEASING   TransferStatus = 6
 )
 
 // Enum value maps for TransferStatus.
@@ -40,6 +42,8 @@ var (
 		2: "TRANSFER_STATUS_HELD",
 		3: "TRANSFER_STATUS_COMPLETED",
 		4: "TRANSFER_STATUS_FAILED",
+		5: "TRANSFER_STATUS_IN_REVIEW",
+		6: "TRANSFER_STATUS_RELEASING",
 	}
 	TransferStatus_value = map[string]int32{
 		"TRANSFER_STATUS_UNSPECIFIED": 0,
@@ -47,6 +51,8 @@ var (
 		"TRANSFER_STATUS_HELD":        2,
 		"TRANSFER_STATUS_COMPLETED":   3,
 		"TRANSFER_STATUS_FAILED":      4,
+		"TRANSFER_STATUS_IN_REVIEW":   5,
+		"TRANSFER_STATUS_RELEASING":   6,
 	}
 )
 
@@ -75,6 +81,55 @@ func (x TransferStatus) Number() protoreflect.EnumNumber {
 // Deprecated: Use TransferStatus.Descriptor instead.
 func (TransferStatus) EnumDescriptor() ([]byte, []int) {
 	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{0}
+}
+
+type TransferDirection int32
+
+const (
+	TransferDirection_TRANSFER_DIRECTION_UNSPECIFIED TransferDirection = 0
+	TransferDirection_TRANSFER_DIRECTION_SENT        TransferDirection = 1
+	TransferDirection_TRANSFER_DIRECTION_RECEIVED    TransferDirection = 2
+)
+
+// Enum value maps for TransferDirection.
+var (
+	TransferDirection_name = map[int32]string{
+		0: "TRANSFER_DIRECTION_UNSPECIFIED",
+		1: "TRANSFER_DIRECTION_SENT",
+		2: "TRANSFER_DIRECTION_RECEIVED",
+	}
+	TransferDirection_value = map[string]int32{
+		"TRANSFER_DIRECTION_UNSPECIFIED": 0,
+		"TRANSFER_DIRECTION_SENT":        1,
+		"TRANSFER_DIRECTION_RECEIVED":    2,
+	}
+)
+
+func (x TransferDirection) Enum() *TransferDirection {
+	p := new(TransferDirection)
+	*p = x
+	return p
+}
+
+func (x TransferDirection) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TransferDirection) Descriptor() protoreflect.EnumDescriptor {
+	return file_transfer_v1_transfer_proto_enumTypes[1].Descriptor()
+}
+
+func (TransferDirection) Type() protoreflect.EnumType {
+	return &file_transfer_v1_transfer_proto_enumTypes[1]
+}
+
+func (x TransferDirection) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TransferDirection.Descriptor instead.
+func (TransferDirection) EnumDescriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{1}
 }
 
 type Money struct {
@@ -130,13 +185,17 @@ func (x *Money) GetCurrency() string {
 }
 
 type Transfer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	FromWalletId  string                 `protobuf:"bytes,2,opt,name=from_wallet_id,json=fromWalletId,proto3" json:"from_wallet_id,omitempty"`
-	ToWalletId    string                 `protobuf:"bytes,3,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
-	Amount        *Money                 `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount,omitempty"`
-	Status        TransferStatus         `protobuf:"varint,5,opt,name=status,proto3,enum=transfer.v1.TransferStatus" json:"status,omitempty"`
-	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	FromWalletId string                 `protobuf:"bytes,2,opt,name=from_wallet_id,json=fromWalletId,proto3" json:"from_wallet_id,omitempty"`
+	ToWalletId   string                 `protobuf:"bytes,3,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
+	Amount       *Money                 `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount,omitempty"`
+	Status       TransferStatus         `protobuf:"varint,5,opt,name=status,proto3,enum=transfer.v1.TransferStatus" json:"status,omitempty"`
+	CreateTime   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	FailureCode  string                 `protobuf:"bytes,7,opt,name=failure_code,json=failureCode,proto3" json:"failure_code,omitempty"`
+	// Set on a refund: the transfer it gives back.
+	RefundOf      string `protobuf:"bytes,8,opt,name=refund_of,json=refundOf,proto3" json:"refund_of,omitempty"`
+	RefundedMinor int64  `protobuf:"varint,9,opt,name=refunded_minor,json=refundedMinor,proto3" json:"refunded_minor,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -211,6 +270,27 @@ func (x *Transfer) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *Transfer) GetFailureCode() string {
+	if x != nil {
+		return x.FailureCode
+	}
+	return ""
+}
+
+func (x *Transfer) GetRefundOf() string {
+	if x != nil {
+		return x.RefundOf
+	}
+	return ""
+}
+
+func (x *Transfer) GetRefundedMinor() int64 {
+	if x != nil {
+		return x.RefundedMinor
+	}
+	return 0
 }
 
 type CreateTransferRequest struct {
@@ -325,6 +405,441 @@ func (x *CreateTransferResponse) GetTransfer() *Transfer {
 	return nil
 }
 
+type GetTransferRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTransferRequest) Reset() {
+	*x = GetTransferRequest{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTransferRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTransferRequest) ProtoMessage() {}
+
+func (x *GetTransferRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTransferRequest.ProtoReflect.Descriptor instead.
+func (*GetTransferRequest) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *GetTransferRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetTransferResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Transfer      *Transfer              `protobuf:"bytes,1,opt,name=transfer,proto3" json:"transfer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTransferResponse) Reset() {
+	*x = GetTransferResponse{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTransferResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTransferResponse) ProtoMessage() {}
+
+func (x *GetTransferResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTransferResponse.ProtoReflect.Descriptor instead.
+func (*GetTransferResponse) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *GetTransferResponse) GetTransfer() *Transfer {
+	if x != nil {
+		return x.Transfer
+	}
+	return nil
+}
+
+type ListTransfersRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unspecified means sent.
+	Direction TransferDirection `protobuf:"varint,1,opt,name=direction,proto3,enum=transfer.v1.TransferDirection" json:"direction,omitempty"`
+	// Unspecified means any.
+	Status        TransferStatus `protobuf:"varint,2,opt,name=status,proto3,enum=transfer.v1.TransferStatus" json:"status,omitempty"`
+	Cursor        string         `protobuf:"bytes,3,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	Limit         int64          `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTransfersRequest) Reset() {
+	*x = ListTransfersRequest{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTransfersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTransfersRequest) ProtoMessage() {}
+
+func (x *ListTransfersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTransfersRequest.ProtoReflect.Descriptor instead.
+func (*ListTransfersRequest) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ListTransfersRequest) GetDirection() TransferDirection {
+	if x != nil {
+		return x.Direction
+	}
+	return TransferDirection_TRANSFER_DIRECTION_UNSPECIFIED
+}
+
+func (x *ListTransfersRequest) GetStatus() TransferStatus {
+	if x != nil {
+		return x.Status
+	}
+	return TransferStatus_TRANSFER_STATUS_UNSPECIFIED
+}
+
+func (x *ListTransfersRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ListTransfersRequest) GetLimit() int64 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type ListTransfersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Transfers     []*Transfer            `protobuf:"bytes,1,rep,name=transfers,proto3" json:"transfers,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListTransfersResponse) Reset() {
+	*x = ListTransfersResponse{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListTransfersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListTransfersResponse) ProtoMessage() {}
+
+func (x *ListTransfersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListTransfersResponse.ProtoReflect.Descriptor instead.
+func (*ListTransfersResponse) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ListTransfersResponse) GetTransfers() []*Transfer {
+	if x != nil {
+		return x.Transfers
+	}
+	return nil
+}
+
+func (x *ListTransfersResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
+type RefundTransferRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	IdempotencyKey string                 `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	TransferId     string                 `protobuf:"bytes,2,opt,name=transfer_id,json=transferId,proto3" json:"transfer_id,omitempty"`
+	// Not set means everything that isn't refunded yet.
+	AmountMinor   *int64 `protobuf:"varint,3,opt,name=amount_minor,json=amountMinor,proto3,oneof" json:"amount_minor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefundTransferRequest) Reset() {
+	*x = RefundTransferRequest{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefundTransferRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefundTransferRequest) ProtoMessage() {}
+
+func (x *RefundTransferRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefundTransferRequest.ProtoReflect.Descriptor instead.
+func (*RefundTransferRequest) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RefundTransferRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *RefundTransferRequest) GetTransferId() string {
+	if x != nil {
+		return x.TransferId
+	}
+	return ""
+}
+
+func (x *RefundTransferRequest) GetAmountMinor() int64 {
+	if x != nil && x.AmountMinor != nil {
+		return *x.AmountMinor
+	}
+	return 0
+}
+
+type RefundTransferResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Transfer      *Transfer              `protobuf:"bytes,1,opt,name=transfer,proto3" json:"transfer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RefundTransferResponse) Reset() {
+	*x = RefundTransferResponse{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RefundTransferResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RefundTransferResponse) ProtoMessage() {}
+
+func (x *RefundTransferResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RefundTransferResponse.ProtoReflect.Descriptor instead.
+func (*RefundTransferResponse) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RefundTransferResponse) GetTransfer() *Transfer {
+	if x != nil {
+		return x.Transfer
+	}
+	return nil
+}
+
+type GetLimitsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLimitsRequest) Reset() {
+	*x = GetLimitsRequest{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLimitsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLimitsRequest) ProtoMessage() {}
+
+func (x *GetLimitsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLimitsRequest.ProtoReflect.Descriptor instead.
+func (*GetLimitsRequest) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{10}
+}
+
+type GetLimitsResponse struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	MaxTransfers          int64                  `protobuf:"varint,1,opt,name=max_transfers,json=maxTransfers,proto3" json:"max_transfers,omitempty"`
+	UsedTransfers         int64                  `protobuf:"varint,2,opt,name=used_transfers,json=usedTransfers,proto3" json:"used_transfers,omitempty"`
+	TransferWindowSeconds int64                  `protobuf:"varint,3,opt,name=transfer_window_seconds,json=transferWindowSeconds,proto3" json:"transfer_window_seconds,omitempty"`
+	MaxAmount             *Money                 `protobuf:"bytes,4,opt,name=max_amount,json=maxAmount,proto3" json:"max_amount,omitempty"`
+	UsedAmount            *Money                 `protobuf:"bytes,5,opt,name=used_amount,json=usedAmount,proto3" json:"used_amount,omitempty"`
+	AmountWindowSeconds   int64                  `protobuf:"varint,6,opt,name=amount_window_seconds,json=amountWindowSeconds,proto3" json:"amount_window_seconds,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *GetLimitsResponse) Reset() {
+	*x = GetLimitsResponse{}
+	mi := &file_transfer_v1_transfer_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLimitsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLimitsResponse) ProtoMessage() {}
+
+func (x *GetLimitsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_transfer_v1_transfer_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLimitsResponse.ProtoReflect.Descriptor instead.
+func (*GetLimitsResponse) Descriptor() ([]byte, []int) {
+	return file_transfer_v1_transfer_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *GetLimitsResponse) GetMaxTransfers() int64 {
+	if x != nil {
+		return x.MaxTransfers
+	}
+	return 0
+}
+
+func (x *GetLimitsResponse) GetUsedTransfers() int64 {
+	if x != nil {
+		return x.UsedTransfers
+	}
+	return 0
+}
+
+func (x *GetLimitsResponse) GetTransferWindowSeconds() int64 {
+	if x != nil {
+		return x.TransferWindowSeconds
+	}
+	return 0
+}
+
+func (x *GetLimitsResponse) GetMaxAmount() *Money {
+	if x != nil {
+		return x.MaxAmount
+	}
+	return nil
+}
+
+func (x *GetLimitsResponse) GetUsedAmount() *Money {
+	if x != nil {
+		return x.UsedAmount
+	}
+	return nil
+}
+
+func (x *GetLimitsResponse) GetAmountWindowSeconds() int64 {
+	if x != nil {
+		return x.AmountWindowSeconds
+	}
+	return 0
+}
+
 var File_transfer_v1_transfer_proto protoreflect.FileDescriptor
 
 const file_transfer_v1_transfer_proto_rawDesc = "" +
@@ -332,7 +847,7 @@ const file_transfer_v1_transfer_proto_rawDesc = "" +
 	"\x1atransfer/v1/transfer.proto\x12\vtransfer.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"F\n" +
 	"\x05Money\x12!\n" +
 	"\famount_minor\x18\x01 \x01(\x03R\vamountMinor\x12\x1a\n" +
-	"\bcurrency\x18\x02 \x01(\tR\bcurrency\"\x80\x02\n" +
+	"\bcurrency\x18\x02 \x01(\tR\bcurrency\"\xe7\x02\n" +
 	"\bTransfer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12$\n" +
 	"\x0efrom_wallet_id\x18\x02 \x01(\tR\ffromWalletId\x12 \n" +
@@ -341,7 +856,10 @@ const file_transfer_v1_transfer_proto_rawDesc = "" +
 	"\x06amount\x18\x04 \x01(\v2\x12.transfer.v1.MoneyR\x06amount\x123\n" +
 	"\x06status\x18\x05 \x01(\x0e2\x1b.transfer.v1.TransferStatusR\x06status\x12;\n" +
 	"\vcreate_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"\xb4\x01\n" +
+	"createTime\x12!\n" +
+	"\ffailure_code\x18\a \x01(\tR\vfailureCode\x12\x1b\n" +
+	"\trefund_of\x18\b \x01(\tR\brefundOf\x12%\n" +
+	"\x0erefunded_minor\x18\t \x01(\x03R\rrefundedMinor\"\xb4\x01\n" +
 	"\x15CreateTransferRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12$\n" +
 	"\x0efrom_wallet_id\x18\x02 \x01(\tR\ffromWalletId\x12 \n" +
@@ -349,15 +867,56 @@ const file_transfer_v1_transfer_proto_rawDesc = "" +
 	"toWalletId\x12*\n" +
 	"\x06amount\x18\x04 \x01(\v2\x12.transfer.v1.MoneyR\x06amount\"K\n" +
 	"\x16CreateTransferResponse\x121\n" +
-	"\btransfer\x18\x01 \x01(\v2\x15.transfer.v1.TransferR\btransfer*\xa3\x01\n" +
+	"\btransfer\x18\x01 \x01(\v2\x15.transfer.v1.TransferR\btransfer\"$\n" +
+	"\x12GetTransferRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"H\n" +
+	"\x13GetTransferResponse\x121\n" +
+	"\btransfer\x18\x01 \x01(\v2\x15.transfer.v1.TransferR\btransfer\"\xb7\x01\n" +
+	"\x14ListTransfersRequest\x12<\n" +
+	"\tdirection\x18\x01 \x01(\x0e2\x1e.transfer.v1.TransferDirectionR\tdirection\x123\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1b.transfer.v1.TransferStatusR\x06status\x12\x16\n" +
+	"\x06cursor\x18\x03 \x01(\tR\x06cursor\x12\x14\n" +
+	"\x05limit\x18\x04 \x01(\x03R\x05limit\"m\n" +
+	"\x15ListTransfersResponse\x123\n" +
+	"\ttransfers\x18\x01 \x03(\v2\x15.transfer.v1.TransferR\ttransfers\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor\"\x9a\x01\n" +
+	"\x15RefundTransferRequest\x12'\n" +
+	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
+	"\vtransfer_id\x18\x02 \x01(\tR\n" +
+	"transferId\x12&\n" +
+	"\famount_minor\x18\x03 \x01(\x03H\x00R\vamountMinor\x88\x01\x01B\x0f\n" +
+	"\r_amount_minor\"K\n" +
+	"\x16RefundTransferResponse\x121\n" +
+	"\btransfer\x18\x01 \x01(\v2\x15.transfer.v1.TransferR\btransfer\"\x12\n" +
+	"\x10GetLimitsRequest\"\xb3\x02\n" +
+	"\x11GetLimitsResponse\x12#\n" +
+	"\rmax_transfers\x18\x01 \x01(\x03R\fmaxTransfers\x12%\n" +
+	"\x0eused_transfers\x18\x02 \x01(\x03R\rusedTransfers\x126\n" +
+	"\x17transfer_window_seconds\x18\x03 \x01(\x03R\x15transferWindowSeconds\x121\n" +
+	"\n" +
+	"max_amount\x18\x04 \x01(\v2\x12.transfer.v1.MoneyR\tmaxAmount\x123\n" +
+	"\vused_amount\x18\x05 \x01(\v2\x12.transfer.v1.MoneyR\n" +
+	"usedAmount\x122\n" +
+	"\x15amount_window_seconds\x18\x06 \x01(\x03R\x13amountWindowSeconds*\xe1\x01\n" +
 	"\x0eTransferStatus\x12\x1f\n" +
 	"\x1bTRANSFER_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17TRANSFER_STATUS_PENDING\x10\x01\x12\x18\n" +
 	"\x14TRANSFER_STATUS_HELD\x10\x02\x12\x1d\n" +
 	"\x19TRANSFER_STATUS_COMPLETED\x10\x03\x12\x1a\n" +
-	"\x16TRANSFER_STATUS_FAILED\x10\x042l\n" +
+	"\x16TRANSFER_STATUS_FAILED\x10\x04\x12\x1d\n" +
+	"\x19TRANSFER_STATUS_IN_REVIEW\x10\x05\x12\x1d\n" +
+	"\x19TRANSFER_STATUS_RELEASING\x10\x06*u\n" +
+	"\x11TransferDirection\x12\"\n" +
+	"\x1eTRANSFER_DIRECTION_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17TRANSFER_DIRECTION_SENT\x10\x01\x12\x1f\n" +
+	"\x1bTRANSFER_DIRECTION_RECEIVED\x10\x022\xbd\x03\n" +
 	"\x0fTransferService\x12Y\n" +
-	"\x0eCreateTransfer\x12\".transfer.v1.CreateTransferRequest\x1a#.transfer.v1.CreateTransferResponseB\xa4\x01\n" +
+	"\x0eCreateTransfer\x12\".transfer.v1.CreateTransferRequest\x1a#.transfer.v1.CreateTransferResponse\x12P\n" +
+	"\vGetTransfer\x12\x1f.transfer.v1.GetTransferRequest\x1a .transfer.v1.GetTransferResponse\x12V\n" +
+	"\rListTransfers\x12!.transfer.v1.ListTransfersRequest\x1a\".transfer.v1.ListTransfersResponse\x12Y\n" +
+	"\x0eRefundTransfer\x12\".transfer.v1.RefundTransferRequest\x1a#.transfer.v1.RefundTransferResponse\x12J\n" +
+	"\tGetLimits\x12\x1d.transfer.v1.GetLimitsRequest\x1a\x1e.transfer.v1.GetLimitsResponseB\xa4\x01\n" +
 	"\x0fcom.transfer.v1B\rTransferProtoP\x01Z5github.com/theaveasso/cnpg/gen/transfer/v1;transferv1\xa2\x02\x03TXX\xaa\x02\vTransfer.V1\xca\x02\vTransfer\\V1\xe2\x02\x17Transfer\\V1\\GPBMetadata\xea\x02\fTransfer::V1b\x06proto3"
 
 var (
@@ -372,29 +931,53 @@ func file_transfer_v1_transfer_proto_rawDescGZIP() []byte {
 	return file_transfer_v1_transfer_proto_rawDescData
 }
 
-var file_transfer_v1_transfer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_transfer_v1_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_transfer_v1_transfer_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_transfer_v1_transfer_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_transfer_v1_transfer_proto_goTypes = []any{
 	(TransferStatus)(0),            // 0: transfer.v1.TransferStatus
-	(*Money)(nil),                  // 1: transfer.v1.Money
-	(*Transfer)(nil),               // 2: transfer.v1.Transfer
-	(*CreateTransferRequest)(nil),  // 3: transfer.v1.CreateTransferRequest
-	(*CreateTransferResponse)(nil), // 4: transfer.v1.CreateTransferResponse
-	(*timestamppb.Timestamp)(nil),  // 5: google.protobuf.Timestamp
+	(TransferDirection)(0),         // 1: transfer.v1.TransferDirection
+	(*Money)(nil),                  // 2: transfer.v1.Money
+	(*Transfer)(nil),               // 3: transfer.v1.Transfer
+	(*CreateTransferRequest)(nil),  // 4: transfer.v1.CreateTransferRequest
+	(*CreateTransferResponse)(nil), // 5: transfer.v1.CreateTransferResponse
+	(*GetTransferRequest)(nil),     // 6: transfer.v1.GetTransferRequest
+	(*GetTransferResponse)(nil),    // 7: transfer.v1.GetTransferResponse
+	(*ListTransfersRequest)(nil),   // 8: transfer.v1.ListTransfersRequest
+	(*ListTransfersResponse)(nil),  // 9: transfer.v1.ListTransfersResponse
+	(*RefundTransferRequest)(nil),  // 10: transfer.v1.RefundTransferRequest
+	(*RefundTransferResponse)(nil), // 11: transfer.v1.RefundTransferResponse
+	(*GetLimitsRequest)(nil),       // 12: transfer.v1.GetLimitsRequest
+	(*GetLimitsResponse)(nil),      // 13: transfer.v1.GetLimitsResponse
+	(*timestamppb.Timestamp)(nil),  // 14: google.protobuf.Timestamp
 }
 var file_transfer_v1_transfer_proto_depIdxs = []int32{
-	1, // 0: transfer.v1.Transfer.amount:type_name -> transfer.v1.Money
-	0, // 1: transfer.v1.Transfer.status:type_name -> transfer.v1.TransferStatus
-	5, // 2: transfer.v1.Transfer.create_time:type_name -> google.protobuf.Timestamp
-	1, // 3: transfer.v1.CreateTransferRequest.amount:type_name -> transfer.v1.Money
-	2, // 4: transfer.v1.CreateTransferResponse.transfer:type_name -> transfer.v1.Transfer
-	3, // 5: transfer.v1.TransferService.CreateTransfer:input_type -> transfer.v1.CreateTransferRequest
-	4, // 6: transfer.v1.TransferService.CreateTransfer:output_type -> transfer.v1.CreateTransferResponse
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	2,  // 0: transfer.v1.Transfer.amount:type_name -> transfer.v1.Money
+	0,  // 1: transfer.v1.Transfer.status:type_name -> transfer.v1.TransferStatus
+	14, // 2: transfer.v1.Transfer.create_time:type_name -> google.protobuf.Timestamp
+	2,  // 3: transfer.v1.CreateTransferRequest.amount:type_name -> transfer.v1.Money
+	3,  // 4: transfer.v1.CreateTransferResponse.transfer:type_name -> transfer.v1.Transfer
+	3,  // 5: transfer.v1.GetTransferResponse.transfer:type_name -> transfer.v1.Transfer
+	1,  // 6: transfer.v1.ListTransfersRequest.direction:type_name -> transfer.v1.TransferDirection
+	0,  // 7: transfer.v1.ListTransfersRequest.status:type_name -> transfer.v1.TransferStatus
+	3,  // 8: transfer.v1.ListTransfersResponse.transfers:type_name -> transfer.v1.Transfer
+	3,  // 9: transfer.v1.RefundTransferResponse.transfer:type_name -> transfer.v1.Transfer
+	2,  // 10: transfer.v1.GetLimitsResponse.max_amount:type_name -> transfer.v1.Money
+	2,  // 11: transfer.v1.GetLimitsResponse.used_amount:type_name -> transfer.v1.Money
+	4,  // 12: transfer.v1.TransferService.CreateTransfer:input_type -> transfer.v1.CreateTransferRequest
+	6,  // 13: transfer.v1.TransferService.GetTransfer:input_type -> transfer.v1.GetTransferRequest
+	8,  // 14: transfer.v1.TransferService.ListTransfers:input_type -> transfer.v1.ListTransfersRequest
+	10, // 15: transfer.v1.TransferService.RefundTransfer:input_type -> transfer.v1.RefundTransferRequest
+	12, // 16: transfer.v1.TransferService.GetLimits:input_type -> transfer.v1.GetLimitsRequest
+	5,  // 17: transfer.v1.TransferService.CreateTransfer:output_type -> transfer.v1.CreateTransferResponse
+	7,  // 18: transfer.v1.TransferService.GetTransfer:output_type -> transfer.v1.GetTransferResponse
+	9,  // 19: transfer.v1.TransferService.ListTransfers:output_type -> transfer.v1.ListTransfersResponse
+	11, // 20: transfer.v1.TransferService.RefundTransfer:output_type -> transfer.v1.RefundTransferResponse
+	13, // 21: transfer.v1.TransferService.GetLimits:output_type -> transfer.v1.GetLimitsResponse
+	17, // [17:22] is the sub-list for method output_type
+	12, // [12:17] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_transfer_v1_transfer_proto_init() }
@@ -402,13 +985,14 @@ func file_transfer_v1_transfer_proto_init() {
 	if File_transfer_v1_transfer_proto != nil {
 		return
 	}
+	file_transfer_v1_transfer_proto_msgTypes[8].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_transfer_v1_transfer_proto_rawDesc), len(file_transfer_v1_transfer_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   4,
+			NumEnums:      2,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

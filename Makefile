@@ -65,7 +65,7 @@ fuzz-seeds:
 fuzz:
 	go test -run=NONE -fuzz=FuzzDecodeCursor -fuzztime=20s ./internal/wallet
 
-# Needs every service running, with GATEWAY_IP_LIMIT=1000.
+# Needs every service running, with GATEWAY_IP_LIMIT=1000 and TRANSFER_RISK_MAX_COUNT=1000.
 BASE_URL ?= http://host.docker.internal:8080
 loadtest:
 	docker run --rm -i -e BASE_URL=$(BASE_URL) grafana/k6:2.4.0 run - < loadtest/transfers.js
