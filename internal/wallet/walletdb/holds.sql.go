@@ -71,3 +71,64 @@ func (q *Queries) GetHoldByID(ctx context.Context, id uuid.UUID) (Hold, error) {
 	)
 	return i, err
 }
+
+const lockHold = `-- name: LockHold :one
+SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at FROM holds
+WHERE id = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockHold(ctx context.Context, id uuid.UUID) (Hold, error) {
+	row := q.db.QueryRow(ctx, lockHold, id)
+	var i Hold
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.HoldTxID,
+		&i.SettledTo,
+		&i.SettleTxID,
+		&i.CreatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
+const settleHold = `-- name: SettleHold :one
+UPDATE holds
+SET status = $1, settled_to = $2, settle_tx_id = $3, settled_at = now()
+WHERE id = $4
+RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at
+`
+
+type SettleHoldParams struct {
+	Status     HoldStatus `json:"status"`
+	SettledTo  *uuid.UUID `json:"settled_to"`
+	SettleTxID *uuid.UUID `json:"settle_tx_id"`
+	ID         uuid.UUID  `json:"id"`
+}
+
+func (q *Queries) SettleHold(ctx context.Context, arg SettleHoldParams) (Hold, error) {
+	row := q.db.QueryRow(ctx, settleHold,
+		arg.Status,
+		arg.SettledTo,
+		arg.SettleTxID,
+		arg.ID,
+	)
+	var i Hold
+	err := row.Scan(
+		&i.ID,
+		&i.WalletID,
+		&i.Amount,
+		&i.Currency,
+		&i.Status,
+		&i.HoldTxID,
+		&i.SettledTo,
+		&i.SettleTxID,
+		&i.CreatedAt,
+		&i.SettledAt,
+	)
+	return i, err
+}

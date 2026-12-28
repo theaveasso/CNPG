@@ -17,6 +17,10 @@ service WalletService {
     rpc Deposit(DepositRequest) returns (DepositResponse);
 
     rpc CreateWallet(CreateWalletRequest) returns (CreateWalletResponse);
+
+    rpc PlaceHold(PlaceHoldRequest) returns (PlaceHoldResponse);
+    rpc CaptureHold(CaptureHoldRequest) returns (CaptureHoldResponse);
+    rpc ReleaseHold(ReleaseHoldRequest) returns (ReleaseHoldResponse);
 }
 
 message Money {
@@ -107,4 +111,44 @@ message CreateWalletRequest {
 
 message CreateWalletResponse {
     Wallet wallet = 1;
+}
+
+enum HoldStatus {
+    HOLD_STATUS_UNSPECIFIED = 0;
+    HOLD_STATUS_HELD = 1;
+    HOLD_STATUS_CAPTURED = 2;
+    HOLD_STATUS_RELEASED = 3;
+}
+
+message Hold {
+    string id = 1;
+    string wallet_id = 2;
+    Money amount = 3;
+    HoldStatus status = 4;
+    google.protobuf.Timestamp create_time = 5;
+}
+
+message PlaceHoldRequest {
+    string hold_id = 1;
+    string wallet_id = 2;
+    Money amount = 3;
+
+}
+message PlaceHoldResponse {
+    Hold hold = 1;
+}
+
+message CaptureHoldRequest {
+    string hold_id = 1;
+    string to_wallet_id = 2;
+}
+message CaptureHoldResponse {
+    Hold hold = 1;
+}
+
+message ReleaseHoldRequest {
+    string hold_id = 1;
+}
+message ReleaseHoldResponse {
+    Hold hold = 1;
 }

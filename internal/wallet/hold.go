@@ -13,10 +13,17 @@ import (
 
 var ErrHoldMismatch = fmt.Errorf("hold id already used for something else: %w", apperr.ErrConflict)
 
-const HoldsAccount = "holds"
+const (
+	HoldsAccount = "holds"
+
+	HoldStatusHeld     = walletdb.HoldStatusHeld
+	HoldStatusCaptured = walletdb.HoldStatusCaptured
+	HoldStatusReleased = walletdb.HoldStatusReleased
+)
 
 type (
-	Hold = walletdb.Hold
+	Hold       = walletdb.Hold
+	HoldStatus = walletdb.HoldStatus
 )
 
 func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Money) (Hold, error) {
