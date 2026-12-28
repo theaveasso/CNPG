@@ -12,14 +12,17 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/internal/notification"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 var version = "dev"
@@ -48,6 +51,18 @@ func run(replay bool) error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "notification", Version: version, Env: cfg.Env})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			logger.Error("flush traces", "err", err)
+		}
+	}()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -59,7 +74,10 @@ func run(replay bool) error {
 
 	notifier := notification.NewNotifier(
 		notification.NewStore(pool),
-		notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: otelhttp.NewTransport(http.DefaultTransport),
+		}},
 		notification.SMTP{Addr: cfg.SMTPAddr, From: "no-reply@cnpg.example"},
 		logger,
 	)
@@ -110,9 +128,11 @@ func run(replay bool) error {
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	mux.Handle("GET /metrics", promhttp.Handler())
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpx.Chain(mux, httpx.RequestID, httpx.Recover(logger)),
+		Handler:           httpx.Chain(httpx.Routes(mux), httpx.Observe(), httpx.RequestID, httpx.Recover(logger)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}

@@ -6,8 +6,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -91,5 +94,37 @@ func TestRecover(t *testing.T) {
 				t.Errorf("%d completed events, want %d", n, tt.events)
 			}
 		})
+	}
+}
+
+func TestRecoverContinuesTrace(t *testing.T) {
+	pool := newTestPool(t)
+	if _, err := telemetry.Setup(t.Context(), telemetry.Options{}); err != nil {
+		t.Fatalf("telemetry: %v", err)
+	}
+	request := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID(uuid.New()), SpanID: trace.SpanID{1}, TraceFlags: trace.FlagsSampled})
+	w := newFakeWallet(1000)
+	w.fault = fault{"capture", false}
+	svc := NewService(pool, w, newSigner(t))
+	owner := uuid.New()
+	t.Cleanup(func() { pool.Exec(context.Background(), `DELETE FROM transfers WHERE owner_id = $1`, owner) })
+	if _, err := svc.Create(trace.ContextWithSpanContext(t.Context(), request), owner, "key-1", newRequest(300)); err == nil {
+		t.Fatal("create succeeded, want an error")
+	}
+	w.fault = fault{}
+	exec(t, pool, `UPDATE transfers SET locked_until = now() - interval '1 hour' WHERE owner_id = $1`, owner)
+	if err := svc.recoverBatch(t.Context()); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+
+	var saved propagation.MapCarrier
+	err := pool.QueryRow(t.Context(), `SELECT trace_context FROM outbox WHERE payload->>'aggregate_id' = $1`,
+		getTransfer(t, svc, owner).ID.String()).Scan(&saved)
+	if err != nil {
+		t.Fatalf("read event: %v", err)
+	}
+	ctx := telemetry.Extract(t.Context(), saved)
+	if got := trace.SpanContextFromContext(ctx).TraceID(); got != request.TraceID() {
+		t.Errorf("event's trace ID = %s, want %s", got, request.TraceID())
 	}
 }

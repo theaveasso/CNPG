@@ -12,6 +12,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/transfer/transferclient"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 const authTimeout = 5 * time.Second
@@ -58,7 +59,10 @@ func New(cfg Config) http.Handler {
 
 	mux.HandleFunc("/", httpx.NotFound)
 
-	return httpx.Chain(mux,
+	// The gateway faces the internet, so it never continues a trace a client sends.
+	edge := otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true })
+	return httpx.Chain(httpx.Routes(mux),
+		httpx.Observe(edge),
 		httpx.RequestID,
 		httpx.AccessLog(cfg.Logger),
 		httpx.Recover(cfg.Logger),

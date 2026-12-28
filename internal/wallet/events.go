@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/events"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
@@ -20,7 +21,7 @@ func enqueue(ctx context.Context, q *walletdb.Queries, t string, walletID uuid.U
 	if err != nil {
 		return fmt.Errorf("enqueue encode event %s: %w", t, err)
 	}
-	if err := q.InsertOutboxEvent(ctx, walletdb.InsertOutboxEventParams{EventID: e.ID, Subject: e.Type, Payload: payload}); err != nil {
+	if err := q.InsertOutboxEvent(ctx, walletdb.InsertOutboxEventParams{EventID: e.ID, Subject: e.Type, Payload: payload, TraceContext: telemetry.Carry(ctx)}); err != nil {
 		return fmt.Errorf("enqueue insert outbox event %s: %w", t, err)
 	}
 	return nil

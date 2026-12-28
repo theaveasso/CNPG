@@ -1,6 +1,6 @@
 -- name: CreateTransfer :exec
-INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency)
-VALUES (@id, @owner_id, @idempotency_key, @from_wallet_id, @to_wallet_id, @amount, @currency)
+INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context)
+VALUES (@id, @owner_id, @idempotency_key, @from_wallet_id, @to_wallet_id, @amount, @currency, @trace_context)
 ON CONFLICT (owner_id, idempotency_key) DO NOTHING;
 
 -- name: GetTransferByKey :one
@@ -25,7 +25,7 @@ SET locked_until = now()
 WHERE id = @id;
 
 -- name: ListUnfinished :many
-SELECT id FROM transfers
+SELECT id, trace_context FROM transfers
 WHERE status IN ('pending', 'held')
     AND locked_until <= now() - make_interval(secs => @idle_seconds)
 ORDER BY locked_until

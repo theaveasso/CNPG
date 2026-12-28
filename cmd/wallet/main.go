@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
@@ -23,6 +24,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/wallet"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 	"golang.org/x/sync/errgroup"
@@ -55,11 +57,24 @@ func run() error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "wallet", Version: version, Env: cfg.Env})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			logger.Error("flush traces", "err", err)
+		}
+	}()
+
 	pgpool, err := postgres.NewPool(context.Background(), cfg.DBUrl, int32(cfg.DBMaxConns))
 	if err != nil {
 		return fmt.Errorf("connect to postgres %w", err)
 	}
 	defer pgpool.Close()
+	outbox.RegisterMetrics(pgpool)
 
 	rdb, err := redis.NewClient(cfg.RedisUrl)
 	if err != nil {
@@ -107,7 +122,7 @@ func run() error {
 	api := http.NewServeMux()
 	wallet.NewHandler(walletSvc, keys).Register(api)
 	mux := http.NewServeMux()
-	mux.Handle("/v1/", verifier.Require(api))
+	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -120,6 +135,7 @@ func run() error {
 		}
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("/", httpx.NotFound)
 
 	workCtx, stopWork := context.WithCancel(context.Background())
@@ -134,7 +150,8 @@ func run() error {
 	httpSrv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpx.Chain(
-			mux,
+			httpx.Routes(mux),
+			httpx.Observe(),
 			httpx.RequestID,
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),

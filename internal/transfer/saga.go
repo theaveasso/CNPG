@@ -8,6 +8,9 @@ import (
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,16 +25,44 @@ type Wallet interface {
 
 func (s *Service) run(ctx context.Context, t Transfer) (Transfer, error) {
 	for !finished(t) {
-		next, reason, err := s.step(ctx, t)
-		if err != nil {
-			return Transfer{}, fmt.Errorf("transfer %s is %s: %w", t.ID, t.Status, err)
-		}
-		t, err = s.move(ctx, t, next, reason)
-		if err != nil {
-			return Transfer{}, fmt.Errorf("move transfer to %s: %w", next, err)
+		var err error
+		if t, err = s.advance(ctx, t); err != nil {
+			return Transfer{}, err
 		}
 	}
 	return t, nil
+}
+
+func (s *Service) advance(ctx context.Context, t Transfer) (moved Transfer, err error) {
+	name := stepName(t.Status)
+	ctx, span := tracer.Start(ctx, "saga "+name, trace.WithAttributes(attribute.String("transfer.id", t.ID.String())))
+	defer func() {
+		if err != nil {
+			span.SetStatus(otelcodes.Error, err.Error())
+			stepErrors.WithLabelValues(name).Inc()
+		}
+		span.End()
+	}()
+
+	next, reason, err := s.step(ctx, t)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("transfer %s is %s: %w", t.ID, t.Status, err)
+	}
+	moved, err = s.move(ctx, t, next, reason)
+	if err != nil {
+		return Transfer{}, fmt.Errorf("move transfer to %s: %w", next, err)
+	}
+	if finished(moved) {
+		transfersFinished.WithLabelValues(string(moved.Status)).Inc()
+	}
+	return moved, nil
+}
+
+func stepName(s Status) string {
+	if s == StatusPending {
+		return "hold"
+	}
+	return "capture"
 }
 
 func (s *Service) move(ctx context.Context, t Transfer, next Status, reason string) (Transfer, error) {

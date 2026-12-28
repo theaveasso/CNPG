@@ -9,10 +9,11 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 const lockUnpublished = `-- name: LockUnpublished :many
-SELECT seq, event_id, subject, payload
+SELECT seq, event_id, subject, payload, trace_context
 FROM outbox
 WHERE published_at IS NULL
 ORDER BY seq
@@ -21,10 +22,11 @@ FOR UPDATE SKIP LOCKED
 `
 
 type LockUnpublishedRow struct {
-	Seq     int64
-	EventID uuid.UUID
-	Subject string
-	Payload []byte
+	Seq          int64
+	EventID      uuid.UUID
+	Subject      string
+	Payload      []byte
+	TraceContext propagation.MapCarrier
 }
 
 func (q *Queries) LockUnpublished(ctx context.Context, batchSize int32) ([]LockUnpublishedRow, error) {
@@ -41,6 +43,7 @@ func (q *Queries) LockUnpublished(ctx context.Context, batchSize int32) ([]LockU
 			&i.EventID,
 			&i.Subject,
 			&i.Payload,
+			&i.TraceContext,
 		); err != nil {
 			return nil, err
 		}

@@ -9,9 +9,23 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/theaveasso/cnpg/internal/notification/notificationdb"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
+	"github.com/theaveasso/cnpg/internal/platform/natsx"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var tracer = otel.Tracer("github.com/theaveasso/cnpg/internal/notification")
+
+var deadLetters = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "notification_dead_letters_total",
+	Help: "Messages we gave up on and saved as dead letters.",
+})
 
 const ackWait = 30 * time.Second
 
@@ -45,7 +59,13 @@ func (n *Notifier) handle(msg jetstream.Msg) {
 	ctx = logging.With(ctx, slog.String("stream", meta.Stream),
 		slog.Uint64("seq", meta.Sequence.Stream), slog.Uint64("delivery", meta.NumDelivered))
 
+	ctx, span := tracer.Start(telemetry.Extract(ctx, natsx.HeaderCarrier{Header: msg.Headers()}), "process "+msg.Subject(), trace.WithSpanKind(trace.SpanKindConsumer))
+	defer span.End()
+
 	err = n.process(ctx, msg.Data())
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
 	var permanent *PermanentError
 	switch {
 	case err == nil:
@@ -74,6 +94,7 @@ func (n *Notifier) deadLetter(ctx context.Context, msg jetstream.Msg, cause erro
 		msg.NakWithDelay(n.backoff(meta.NumDelivered))
 		return
 	}
+	deadLetters.Inc()
 	msg.Term()
 }
 func (n *Notifier) backoff(delivery uint64) time.Duration {

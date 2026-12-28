@@ -14,6 +14,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 )
 
@@ -71,6 +72,7 @@ func (s *Service) Create(ctx context.Context, owner uuid.UUID, key string, req R
 		ToWalletID:     to,
 		Amount:         req.Amount,
 		Currency:       req.Currency,
+		TraceContext:   telemetry.Carry(ctx),
 	})
 	if err != nil {
 		return Transfer{}, fmt.Errorf("create transfer: %w", err)

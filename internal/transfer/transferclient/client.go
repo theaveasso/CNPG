@@ -6,6 +6,7 @@ import (
 
 	transferv1 "github.com/theaveasso/cnpg/gen/transfer/v1"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
@@ -36,6 +37,7 @@ func New(target string, timeout time.Duration, opts ...grpc.DialOption) (*Client
 	opts = append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithDefaultServiceConfig(serviceConfig),
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithChainUnaryInterceptor(grpcx.PropagateRequestID, grpcx.Deadline(timeout)),
 	}, opts...)
 	conn, err := grpc.NewClient(target, opts...)

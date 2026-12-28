@@ -1,0 +1,37 @@
+groups:
+  - name: cnpg
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }} is down"
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_request_duration_seconds_count{code=~"5.."}[5m]))
+            / sum by (service) (rate(http_request_duration_seconds_count[5m])) > 0.05
+        for: 2m
+        labels: {protocol: http}
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of HTTP requests fail"
+
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(rpc_duration_seconds_count{code=~"Internal|Unknown"}[5m]))
+            / sum by (service) (rate(rpc_duration_seconds_count[5m])) > 0.05
+        for: 2m
+        labels: {protocol: grpc}
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of RPCs fail"
+
+      - alert: OutboxStuck
+        expr: outbox_lag_seconds > 60
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }}: the oldest event has waited {{ $value | humanizeDuration }}"
+
+      - alert: NewDeadLetters
+        expr: increase(notification_dead_letters_total[10m]) > 0
+        annotations:
+          summary: "Emails were not sent: see make dead-letters"

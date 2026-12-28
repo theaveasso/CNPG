@@ -11,6 +11,7 @@ import (
 type Config struct {
 	Env             string
 	GRPCAddr        string
+	MetricsAddr     string
 	ShutdownTimeout time.Duration
 	LogLevel        slog.Level
 	LogFormat       string
@@ -26,6 +27,7 @@ func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		GRPCAddr:        env.String("TRANSFER_GRPC_ADDR", ":9083"),
+		MetricsAddr:     env.String("TRANSFER_METRICS_ADDR", ":8083"),
 		ShutdownTimeout: env.Duration("TRANSFER_SHUTDOWN_TIMEOUT", 15*time.Second),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		DBUrl:           env.Required("TRANSFER_DATABASE_URL"),

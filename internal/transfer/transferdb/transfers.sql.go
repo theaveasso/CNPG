@@ -9,13 +9,14 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 const claimTransfer = `-- name: ClaimTransfer :one
 UPDATE transfers
 SET locked_until = now() + make_interval(secs => $1)
 WHERE id = $2 AND status IN ('pending', 'held') AND locked_until <= now()
-RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at
+RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context
 `
 
 type ClaimTransferParams struct {
@@ -39,13 +40,14 @@ func (q *Queries) ClaimTransfer(ctx context.Context, arg ClaimTransferParams) (T
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TraceContext,
 	)
 	return i, err
 }
 
 const createTransfer = `-- name: CreateTransfer :exec
-INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (owner_id, idempotency_key) DO NOTHING
 `
 
@@ -57,6 +59,7 @@ type CreateTransferParams struct {
 	ToWalletID     uuid.UUID
 	Amount         int64
 	Currency       string
+	TraceContext   propagation.MapCarrier
 }
 
 func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) error {
@@ -68,12 +71,13 @@ func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) 
 		arg.ToWalletID,
 		arg.Amount,
 		arg.Currency,
+		arg.TraceContext,
 	)
 	return err
 }
 
 const getTransferByKey = `-- name: GetTransferByKey :one
-SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at FROM transfers
+SELECT id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context FROM transfers
 WHERE owner_id = $1 AND idempotency_key = $2
 `
 
@@ -98,12 +102,13 @@ func (q *Queries) GetTransferByKey(ctx context.Context, arg GetTransferByKeyPara
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TraceContext,
 	)
 	return i, err
 }
 
 const listUnfinished = `-- name: ListUnfinished :many
-SELECT id FROM transfers
+SELECT id, trace_context FROM transfers
 WHERE status IN ('pending', 'held')
     AND locked_until <= now() - make_interval(secs => $1)
 ORDER BY locked_until
@@ -115,19 +120,24 @@ type ListUnfinishedParams struct {
 	BatchSize   int32
 }
 
-func (q *Queries) ListUnfinished(ctx context.Context, arg ListUnfinishedParams) ([]uuid.UUID, error) {
+type ListUnfinishedRow struct {
+	ID           uuid.UUID
+	TraceContext propagation.MapCarrier
+}
+
+func (q *Queries) ListUnfinished(ctx context.Context, arg ListUnfinishedParams) ([]ListUnfinishedRow, error) {
 	rows, err := q.db.Query(ctx, listUnfinished, arg.IdleSeconds, arg.BatchSize)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []ListUnfinishedRow
 	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ListUnfinishedRow
+		if err := rows.Scan(&i.ID, &i.TraceContext); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -139,7 +149,7 @@ const moveTransfer = `-- name: MoveTransfer :one
 UPDATE transfers
 SET status = $1, failure_code = $2, updated_at = now()
 WHERE id = $3
-RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at
+RETURNING id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, status, failure_code, locked_until, created_at, updated_at, trace_context
 `
 
 type MoveTransferParams struct {
@@ -164,6 +174,7 @@ func (q *Queries) MoveTransfer(ctx context.Context, arg MoveTransferParams) (Tra
 		&i.LockedUntil,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TraceContext,
 	)
 	return i, err
 }

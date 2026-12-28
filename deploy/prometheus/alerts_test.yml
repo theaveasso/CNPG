@@ -1,0 +1,53 @@
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  - name: healthy services raise nothing
+    interval: 15s
+    input_series:
+      - {series: 'up{service="wallet"}', values: '1x60'}
+      - {series: 'http_request_duration_seconds_count{service="wallet",code="200"}', values: '0+100x60'}
+      - {series: 'http_request_duration_seconds_count{service="wallet",code="500"}', values: '0+1x60'}
+      - {series: 'rpc_duration_seconds_count{service="wallet",code="FailedPrecondition"}', values: '0+100x60'}
+      - {series: 'outbox_lag_seconds{service="wallet"}', values: '5x60'}
+      - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ServiceDown}
+      - {eval_time: 10m, alertname: HighErrorRate}
+      - {eval_time: 10m, alertname: OutboxStuck}
+      - {eval_time: 10m, alertname: NewDeadLetters}
+
+  - name: broken services raise every alert
+    interval: 15s
+    input_series:
+      - {series: 'up{service="wallet"}', values: '0x60'}
+      - {series: 'http_request_duration_seconds_count{service="auth",code="200"}', values: '0+75x60'}
+      - {series: 'http_request_duration_seconds_count{service="auth",code="500"}', values: '0+25x60'}
+      - {series: 'rpc_duration_seconds_count{service="transfer",code="OK"}', values: '0+50x60'}
+      - {series: 'rpc_duration_seconds_count{service="transfer",code="Internal"}', values: '0+50x60'}
+      - {series: 'outbox_lag_seconds{service="wallet"}', values: '120x60'}
+      - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ServiceDown}
+      - eval_time: 10m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {service: wallet}
+            exp_annotations: {summary: "wallet is down"}
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: {service: auth, protocol: http}
+            exp_annotations: {summary: "auth: 25% of HTTP requests fail"}
+          - exp_labels: {service: transfer, protocol: grpc}
+            exp_annotations: {summary: "transfer: 50% of RPCs fail"}
+      - eval_time: 10m
+        alertname: OutboxStuck
+        exp_alerts:
+          - exp_labels: {service: wallet}
+            exp_annotations: {summary: "wallet: the oldest event has waited 2m 0s"}
+      - eval_time: 10m
+        alertname: NewDeadLetters
+        exp_alerts:
+          - exp_labels: {service: notification}
+            exp_annotations: {summary: "Emails were not sent: see make dead-letters"}

@@ -52,10 +52,18 @@ test: export GATEWAY_TEST_REDIS_URL = redis://localhost:6379
 test:
 	go test -count=1 ./...
 
+.PHONY: test-alerts
+
+test-alerts:
+	@docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
+
 .PHONY: run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
 
 -include .env
 export
+
+# Send traces to Jaeger. Tests never do.
+run-%: export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4318
 
 run-gateway:
 	go run ./cmd/gateway

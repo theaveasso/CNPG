@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 )
 
@@ -34,11 +35,12 @@ func (s *Service) Recover(ctx context.Context) {
 }
 
 func (s *Service) recoverBatch(ctx context.Context) error {
-	ids, err := s.q.ListUnfinished(ctx, transferdb.ListUnfinishedParams{IdleSeconds: idleSeconds, BatchSize: recoverBatch})
+	rows, err := s.q.ListUnfinished(ctx, transferdb.ListUnfinishedParams{IdleSeconds: idleSeconds, BatchSize: recoverBatch})
 	if err != nil {
 		return fmt.Errorf("list unfinished transfers: %w", err)
 	}
-	for _, id := range ids {
+	for _, row := range rows {
+		id, ctx := row.ID, telemetry.Extract(ctx, row.TraceContext)
 		t, err := s.resume(ctx, id)
 		switch {
 		case ctx.Err() != nil:

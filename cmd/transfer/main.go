@@ -15,13 +15,16 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -56,11 +59,24 @@ func run() error {
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
 
+	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "transfer", Version: version, Env: cfg.Env})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := stopTracing(flushCtx); err != nil {
+			logger.Error("flush traces", "err", err)
+		}
+	}()
+
 	pool, err := postgres.NewPool(context.Background(), cfg.DBUrl, int32(cfg.DBMaxConns))
 	if err != nil {
 		return fmt.Errorf("connect to postgres: %w", err)
 	}
 	defer pool.Close()
+	outbox.RegisterMetrics(pool)
 
 	pubKey, err := authn.LoadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
@@ -115,8 +131,15 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	context.AfterFunc(ctx, healthSrv.Shutdown)
 
-	logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr)
-	return grpcx.Serve(ctx, srv, cfg.GRPCAddr, cfg.ShutdownTimeout)
+	g, gctx := errgroup.WithContext(ctx)
+	context.AfterFunc(gctx, healthSrv.Shutdown)
+	g.Go(func() error {
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "metrics", cfg.MetricsAddr)
+		return grpcx.Serve(gctx, srv, cfg.GRPCAddr, cfg.ShutdownTimeout)
+	})
+	return g.Wait()
 }

@@ -16,8 +16,10 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferclient"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
+	"golang.org/x/sync/errgroup"
 )
 
 var version = "dev"
@@ -37,6 +39,12 @@ func main() {
 	})
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "gateway", Version: version, Env: cfg.Env})
+	if err != nil {
+		logger.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
 
 	pub, err := authn.LoadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
@@ -85,11 +93,23 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error { return httpx.Serve(gctx, srv, cfg.ShutdownTimeout) })
+	err = g.Wait()
 
 	transfer.Close()
 	wallet.Close()
 	rdb.Close()
+
+	flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := stopTracing(flushCtx); err != nil {
+		logger.Error("flush traces", "err", err)
+	}
 
 	if err != nil {
 		logger.Error("server failed", "err", err)

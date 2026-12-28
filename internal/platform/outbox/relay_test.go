@@ -10,21 +10,30 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type fakeJetStream struct {
 	jetstream.JetStream
 	failOn    string
 	published []string
+	headers   map[string]nats.Header
 }
 
-func (f *fakeJetStream) Publish(_ context.Context, subject string, _ []byte, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
-	if subject == f.failOn {
+func (f *fakeJetStream) PublishMsg(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+	if msg.Subject == f.failOn {
 		return nil, errors.New("nats is down")
 	}
-	f.published = append(f.published, subject)
+	f.published = append(f.published, msg.Subject)
+	if f.headers == nil {
+		f.headers = map[string]nats.Header{}
+	}
+	f.headers[msg.Subject] = msg.Header
 	return &jetstream.PubAck{}, nil
 }
 
@@ -122,5 +131,32 @@ func TestRelayKeepsFailedEvents(t *testing.T) {
 		if !isPublished(t, pool, s) {
 			t.Errorf("event %d is still unpublished", i)
 		}
+	}
+}
+
+func TestRelayContinuesTrace(t *testing.T) {
+	pool := newTestPool(t)
+	js := &fakeJetStream{}
+	if _, err := telemetry.Setup(t.Context(), telemetry.Options{}); err != nil {
+		t.Fatalf("telemetry: %v", err)
+	}
+	written := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{1, 2, 3},
+		SpanID:     trace.SpanID{4, 5, 6},
+		TraceFlags: trace.FlagsSampled,
+	})
+	subject := addEvents(t, pool, 1)[0]
+	_, err := pool.Exec(t.Context(), `UPDATE outbox SET trace_context = $1 WHERE subject = $2`,
+		telemetry.Carry(trace.ContextWithSpanContext(t.Context(), written)), subject)
+	if err != nil {
+		t.Fatalf("save trace: %v", err)
+	}
+
+	if err := drain(t, NewRelay(pool, js, slog.New(slog.DiscardHandler))); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	ctx := telemetry.Extract(t.Context(), natsx.HeaderCarrier{Header: js.headers[subject]})
+	if got := trace.SpanContextFromContext(ctx).TraceID(); got != written.TraceID() {
+		t.Errorf("trace ID = %s, want %s", got, written.TraceID())
 	}
 }

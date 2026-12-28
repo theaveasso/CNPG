@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/theaveasso/cnpg/internal/platform/events"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 )
@@ -31,7 +32,7 @@ func enqueueFinished(ctx context.Context, q *transferdb.Queries, t Transfer) err
 	if err != nil {
 		return fmt.Errorf("encode event %s: %w", e.Type, err)
 	}
-	if err := q.InsertOutboxEvent(ctx, transferdb.InsertOutboxEventParams{EventID: e.ID, Subject: e.Type, Payload: payload}); err != nil {
+	if err := q.InsertOutboxEvent(ctx, transferdb.InsertOutboxEventParams{EventID: e.ID, Subject: e.Type, Payload: payload, TraceContext: telemetry.Carry(ctx)}); err != nil {
 		return fmt.Errorf("insert outbox event %s: %w", e.Type, err)
 	}
 	return nil

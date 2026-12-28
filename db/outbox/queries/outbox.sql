@@ -1,5 +1,5 @@
 -- name: LockUnpublished :many
-SELECT seq, event_id, subject, payload
+SELECT seq, event_id, subject, payload, trace_context
 FROM outbox
 WHERE published_at IS NULL
 ORDER BY seq

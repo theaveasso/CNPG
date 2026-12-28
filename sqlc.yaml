@@ -28,6 +28,8 @@ sql:
           emit_enum_valid_method: true
           initialisms: [id, fx]
           overrides: &overrides
+            - column: "*.trace_context"
+              go_type: go.opentelemetry.io/otel/propagation.MapCarrier
             - db_type: uuid
               go_type: github.com/google/uuid.UUID
             - db_type: uuid
@@ -50,7 +52,9 @@ sql:
           overrides: *overrides
 
     - engine: postgresql
-      schema: db/wallet/migrations/000004_outbox.up.sql
+      schema:
+        - db/wallet/migrations/000004_outbox.up.sql
+        - db/wallet/migrations/000007_trace_context.up.sql
       queries: db/outbox/queries
       gen:
         go:

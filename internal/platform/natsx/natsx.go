@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -39,4 +41,11 @@ func EnsureStream(ctx context.Context, js jetstream.JetStream, cfg jetstream.Str
 		return fmt.Errorf("nats: stream %s: %w", cfg.Name, err)
 	}
 	return nil
+}
+
+// HeaderCarrier lets OpenTelemetry read and write a message's headers.
+type HeaderCarrier struct{ nats.Header }
+
+func (c HeaderCarrier) Keys() []string {
+	return slices.Collect(maps.Keys(c.Header))
 }

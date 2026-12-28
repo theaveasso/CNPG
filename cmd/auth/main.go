@@ -10,12 +10,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/internal/auth"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 )
 
 var version = "dev"
@@ -34,6 +36,12 @@ func main() {
 	})
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	stopTracing, err := telemetry.Setup(context.Background(), telemetry.Options{Service: "auth", Version: version, Env: cfg.Env})
+	if err != nil {
+		logger.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
 
 	pool, err := postgres.NewPool(context.Background(), cfg.DBURL, int32(cfg.DBMaxConns))
 	if err != nil {
@@ -69,12 +77,14 @@ func main() {
 		}
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	mux.Handle("GET /metrics", promhttp.Handler())
 	auth.NewHandler(svc, authn.NewVerifier(signer.PublicKey())).Register(mux)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
-		Handler: httpx.Chain(mux,
+		Handler: httpx.Chain(httpx.Routes(mux),
+			httpx.Observe(),
 			httpx.RequestID,
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
@@ -90,6 +100,12 @@ func main() {
 	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
 
 	pool.Close()
+
+	flushCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := stopTracing(flushCtx); err != nil {
+		logger.Error("flush traces", "err", err)
+	}
 	if err != nil {
 		logger.Error("server failed", "err", err)
 		os.Exit(1)
