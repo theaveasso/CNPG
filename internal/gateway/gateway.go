@@ -60,6 +60,11 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(wallet.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", private(wallet.listEntries))
 
+	fx := &fxHandler{client: cfg.Wallet}
+	mux.Handle("POST /v1/fx/quotes", private(fx.quote))
+	mux.Handle("GET /v1/fx/quotes/{id}", private(fx.getQuote))
+	mux.Handle("POST /v1/fx/conversions", private(fx.convert))
+
 	transfer := &transferHandler{client: cfg.Transfer}
 	mux.Handle("POST /v1/transfers", private(transfer.create))
 

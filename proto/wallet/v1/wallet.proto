@@ -14,6 +14,12 @@ service WalletService {
 
     rpc Deposit(DepositRequest) returns (DepositResponse);
 
+    // CreateQuote offers a price for converting between two of the caller's wallets.
+    // It moves no money, so it is safe to repeat.
+    rpc CreateQuote(CreateQuoteRequest) returns (CreateQuoteResponse);
+    rpc GetQuote(GetQuoteRequest) returns (GetQuoteResponse);
+    rpc ConvertQuote(ConvertQuoteRequest) returns (ConvertQuoteResponse);
+
     rpc CreateWallet(CreateWalletRequest) returns (CreateWalletResponse);
 
     rpc PlaceHold(PlaceHoldRequest) returns (PlaceHoldResponse);
@@ -63,6 +69,78 @@ message DepositResponse {
     google.protobuf.Timestamp create_time = 4;
 }
 
+enum QuoteStatus {
+    QUOTE_STATUS_UNSPECIFIED = 0;
+    QUOTE_STATUS_OPEN = 1;
+    QUOTE_STATUS_USED = 2;
+    QUOTE_STATUS_EXPIRED = 3;
+}
+
+// What one unit of base costs in the quote currency, as exact decimals like "4012.5".
+message ExchangeRate {
+    string base = 1;
+    string quote = 2;
+    string mid = 3;
+    string customer = 4;
+    string source = 5;
+    google.protobuf.Timestamp as_of_time = 6;
+}
+
+message Quote {
+    string id = 1;
+    QuoteStatus status = 2;
+    string from_wallet_id = 3;
+    string to_wallet_id = 4;
+    Money sell = 5;
+    Money buy = 6;
+
+    // Added to sell, and in the same currency.
+    Money fee = 7;
+
+    // What leaves the wallet: sell and fee.
+    Money total = 8;
+
+    // What the difference between the mid and customer rates costs. It is
+    // already taken out of buy.
+    Money spread = 9;
+    ExchangeRate rate = 10;
+    google.protobuf.Timestamp create_time = 11;
+    google.protobuf.Timestamp expire_time = 12;
+
+    // Set once the quote is used.
+    string transaction_id = 13;
+}
+
+message CreateQuoteRequest {
+    string from_wallet_id = 1;
+    string to_wallet_id = 2;
+
+    // Set exactly one: how much to sell, or how much to buy.
+    int64 sell_amount_minor = 3;
+    int64 buy_amount_minor = 4;
+}
+
+message CreateQuoteResponse {
+    Quote quote = 1;
+}
+
+message GetQuoteRequest {
+    string quote_id = 1;
+}
+
+message GetQuoteResponse {
+    Quote quote = 1;
+}
+
+message ConvertQuoteRequest {
+    string idempotency_key = 1;
+    string quote_id = 2;
+}
+
+message ConvertQuoteResponse {
+    Quote quote = 1;
+}
+
 enum EntryDirection {
     ENTRY_DIRECTION_UNSPECIFIED = 0;
     ENTRY_DIRECTION_DEBIT = 1;
@@ -75,6 +153,7 @@ message Entry {
     EntryDirection direction = 3;
     Money amount = 4;
     google.protobuf.Timestamp create_time = 5;
+    string description = 6;
 }
 
 message ListEntriesRequest {

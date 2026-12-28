@@ -37,6 +37,7 @@ type (
 	entryResponse struct {
 		ID            int64     `json:"id"`
 		TransactionID string    `json:"transaction_id"`
+		Description   string    `json:"description"`
 		Direction     string    `json:"direction"`
 		Amount        money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
@@ -176,6 +177,7 @@ func toEntries(resp *walletv1.ListEntriesResponse) entriesResponse {
 		out.Entries[i] = entryResponse{
 			ID:            e.GetId(),
 			TransactionID: e.GetTransactionId(),
+			Description:   e.GetDescription(),
 			Direction:     directions[e.GetDirection()],
 			Amount:        fromProtoMoney(e.GetAmount()),
 			CreatedAt:     e.GetCreateTime().AsTime(),

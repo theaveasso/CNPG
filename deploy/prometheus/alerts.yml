@@ -48,6 +48,11 @@ groups:
         annotations:
           summary: "{{ $value | humanizePercentage }} of webhook attempts fail: check our own network first"
 
+      - alert: ExchangeRatesUnavailable
+        expr: increase(fx_rates_unavailable_total[10m]) > 0
+        annotations:
+          summary: "Conversions are refused: no provider has a fresh exchange rate"
+
       - alert: NewDeadLetters
         expr: increase(notification_dead_letters_total[10m]) > 0
         annotations:

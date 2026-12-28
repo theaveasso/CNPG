@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"net/url"
 	"time"
 
 	"github.com/theaveasso/cnpg/internal/platform/config"
@@ -23,6 +24,12 @@ type Config struct {
 	NatsUrl         string
 	PublicKeyFile   string
 	TransferKeyFile string
+	FXRatesURL      *url.URL // empty: offline rates in dev, and no quotes in prod
+	FXFallbackURL   *url.URL
+	FXMaxRateAge    time.Duration
+	FXQuoteTTL      time.Duration
+	FXSpreadBps     int
+	FXFeeBps        int
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -39,6 +46,12 @@ func loadConfig(env *config.Env) (Config, error) {
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
 		TransferKeyFile: env.Required("WALLET_TRANSFER_PUBLIC_KEY_FILE"),
+		FXRatesURL:      config.Parse(env, "WALLET_FX_RATES_URL", nil, url.Parse),
+		FXFallbackURL:   config.Parse(env, "WALLET_FX_FALLBACK_URL", nil, url.Parse),
+		FXMaxRateAge:    env.Duration("WALLET_FX_MAX_RATE_AGE", time.Hour),
+		FXQuoteTTL:      env.Duration("WALLET_FX_QUOTE_TTL", 30*time.Second),
+		FXSpreadBps:     env.Int("WALLET_FX_SPREAD_BPS", 25),
+		FXFeeBps:        env.Int("WALLET_FX_FEE_BPS", 50),
 	}
 
 	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
@@ -52,7 +65,34 @@ func loadConfig(env *config.Env) (Config, error) {
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
 	}
+	c.checkFX(env)
 	return c, env.Err()
+}
+
+func (c Config) checkFX(env *config.Env) {
+	for key, u := range map[string]*url.URL{"WALLET_FX_RATES_URL": c.FXRatesURL, "WALLET_FX_FALLBACK_URL": c.FXFallbackURL} {
+		switch {
+		case u == nil:
+		case u.Host == "" || (u.Scheme != "http" && u.Scheme != "https"):
+			env.Invalid(key, "must be an http or https URL")
+		case u.Scheme == "http" && c.Env == "prod":
+			env.Invalid(key, "must be https in prod: whoever changes a rate can take our money")
+		}
+	}
+	if c.FXFallbackURL != nil && c.FXRatesURL == nil {
+		env.Invalid("WALLET_FX_FALLBACK_URL", "needs WALLET_FX_RATES_URL")
+	}
+	if c.FXMaxRateAge <= 0 {
+		env.Invalid("WALLET_FX_MAX_RATE_AGE", "must be more than 0")
+	}
+	if c.FXQuoteTTL < time.Second || c.FXQuoteTTL > 15*time.Minute {
+		env.Invalid("WALLET_FX_QUOTE_TTL", "must be between 1s and 15m")
+	}
+	for key, bps := range map[string]int{"WALLET_FX_SPREAD_BPS": c.FXSpreadBps, "WALLET_FX_FEE_BPS": c.FXFeeBps} {
+		if bps < 0 || bps > 1000 {
+			env.Invalid(key, "must be between 0 and 1000, which is 10%")
+		}
+	}
 }
 
 func databaseURL(env *config.Env) string {

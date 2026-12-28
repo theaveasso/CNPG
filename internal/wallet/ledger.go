@@ -13,7 +13,8 @@ import (
 )
 
 type (
-	Entry = walletdb.Entry
+	Entry        = walletdb.Entry
+	HistoryEntry = walletdb.ListEntriesByAccountRow
 )
 
 type Posting struct {
@@ -33,7 +34,7 @@ type Transaction struct {
 	Entries []Entry `json:"entries"`
 }
 
-func (s *Store) ListEntries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]Entry, error) {
+func (s *Store) ListEntries(ctx context.Context, id uuid.UUID, before int64, limit int32) ([]HistoryEntry, error) {
 	if before <= 0 {
 		before = math.MaxInt64
 	}

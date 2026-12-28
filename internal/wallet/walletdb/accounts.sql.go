@@ -145,9 +145,11 @@ func (q *Queries) ListAccountsByOwner(ctx context.Context, ownerID uuid.UUID) ([
 const lockAccount = `-- name: LockAccount :one
 SELECT id FROM accounts
 WHERE id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
+// Debits of one wallet take turns. Plain FOR UPDATE would also stop credits to it,
+// and two conversions in opposite directions would deadlock.
 func (q *Queries) LockAccount(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, lockAccount, id)
 	var id_2 uuid.UUID

@@ -43,6 +43,21 @@ func eventDeposit(t Transaction, acc Account, amount Money) walletevents.Deposit
 	}
 }
 
+func eventConversion(q walletdb.FXQuote) walletevents.Conversion {
+	return walletevents.Conversion{
+		TransactionID: *q.TransactionID,
+		QuoteID:       q.ID,
+		From:          walletevents.Wallet{ID: q.FromWalletID, OwnerID: q.OwnerID, Currency: q.SellCurrency},
+		To:            walletevents.Wallet{ID: q.ToWalletID, OwnerID: q.OwnerID, Currency: q.BuyCurrency},
+		Sold:          q.SellAmount,
+		Fee:           q.Fee,
+		Bought:        q.BuyAmount,
+		Spread:        q.Spread,
+		Pair:          q.BaseCurrency + "/" + quoteCurrency(q),
+		Rate:          q.Price.String(),
+	}
+}
+
 func enqueueTransfer(ctx context.Context, q *walletdb.Queries, h Hold) error {
 	from, err := q.GetAccount(ctx, h.WalletID)
 	if err != nil {

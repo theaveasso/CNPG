@@ -72,6 +72,8 @@ func (k *Kit) Postgres(service string) string {
 		postgres.WithPassword("cnpg"),
 		postgres.WithOrderedInitScripts(migrations...),
 		postgres.BasicWaitStrategies(),
+		// Parallel tests have a pool each: on a computer with many cores that is more than the usual 100.
+		testcontainers.WithCmdArgs("-c", "max_connections=300"),
 	)
 	if !k.keep(c, err) {
 		return ""

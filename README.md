@@ -7,6 +7,8 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | When this happens | The result |
 |---|---|
 | The same deposit arrives 10 times at once | the money arrives once, and the rest get the saved response |
+| The same currency quote is used 10 times at once | it converts once, and the rest are told it was used |
+| Every exchange rate is out of date | conversions are refused, and the rest works |
 | 20 transfers of $10 race for a $50 wallet | exactly 5 succeed, and the balance never goes below zero |
 | The message broker is down | money still moves, and events go out when it's back |
 | A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
@@ -49,7 +51,7 @@ flowchart TD
 |---|---|
 | **gateway** | The public API: checks tokens, limits requests, handles CORS, forwards to the services |
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
-| **wallet** | The ledger, holds, idempotency and events |
+| **wallet** | The ledger, holds, currency conversion, idempotency and events |
 | **transfer** | Moves money between wallets as a saga: hold, then capture or release |
 | **notification** | Emails users when a transfer is sent, received or fails |
 | **webhook** | Sends the same news to users' own servers: signed, retried and logged |
@@ -61,6 +63,7 @@ flowchart TD
 - Double-entry ledger. Postgres itself rejects a transaction that doesn't balance, or any change to past entries.
 - Holds take a row lock on the wallet, so transfers can't overdraw it. A hold can expire, and then the money goes back. Transactions retry on serialization failures.
 - Idempotency keys, saved in the same transaction as the money.
+- Currency conversion with quotes that expire and work once. Rates are exact decimals, rounding never favours the customer, and every currency balances on its own.
 
 **Reliable services**
 - Transactional outbox with a relay to NATS JetStream: no lost events, and no events about money that never moved.
@@ -183,6 +186,55 @@ The `eventlog` terminal shows one deposit, not ten:
 
 The emails are in your browser at http://localhost:8025. Mailpit catches them all, so nothing reaches real people. If the mail server was down too long, `make dead-letters` lists what wasn't sent, and `make replay-dead-letters` sends it.
 
+### Convert dollars to riel
+
+Open a riel wallet, then ask for a price for $20. A quote belongs to you, lasts 30 seconds and works once:
+
+```bash
+RIEL=$(curl -s $API/v1/wallets -H "Authorization: Bearer $TOKEN" -H "$JSON" \
+  -d '{"currency":"KHR"}' | jq -r .id)
+QUOTE=$(curl -s $API/v1/fx/quotes -H "Authorization: Bearer $TOKEN" -H "$JSON" \
+  -d "{\"from\":\"$WALLET\",\"to\":\"$RIEL\",\"sell_amount\":2000}" | tee /dev/stderr | jq -r .id)
+curl -s $API/v1/fx/conversions -H "Authorization: Bearer $TOKEN" -H "$JSON" \
+  -H "Idempotency-Key: $QUOTE" -d "{\"quote_id\":\"$QUOTE\"}"
+```
+
+The quote shows both things you pay for. All amounts are in minor units:
+
+| Field | Here | Meaning |
+|---|---|---|
+| `sell` | 2000 USD | what is converted, $20.00 |
+| `fee` | 10 USD | our fee, added to `sell` |
+| `total` | 2010 USD | what leaves the dollar wallet |
+| `buy` | 8004937 KHR | what reaches the riel wallet, 80,049.37 KHR |
+| `spread` | 20063 KHR | how much more the `mid` rate would have given |
+| `rate` | `mid` 4012.5, `customer` 4002.46875 | riel for one dollar, before and after the spread |
+
+Send `buy_amount` instead of `sell_amount` to receive an exact amount.
+
+## Exchange rates
+
+By default the wallet uses one made-up rate, 4012.5 KHR to the dollar, and calls nobody. That is for development: with `APP_ENV=prod` and no `WALLET_FX_RATES_URL`, it refuses to quote. A rates URL must answer with the time its rates were set:
+
+```json
+{"base": "USD", "as_of": "2026-01-02T15:04:05Z", "rates": {"KHR": "4012.5"}}
+```
+
+The wallet asks at most every 30 seconds. If the source stops answering, the last rates are used until they are too old, then the fallback is tried, and then quotes are refused with `rate_unavailable`.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `WALLET_FX_RATES_URL` | | where to read rates. It must be `https` in prod |
+| `WALLET_FX_FALLBACK_URL` | | asked when the first has no fresh rate |
+| `WALLET_FX_MAX_RATE_AGE` | `1h` | rates older than this are refused |
+| `WALLET_FX_QUOTE_TTL` | `30s` | how long a quote lasts, up to `15m` |
+| `WALLET_FX_SPREAD_BPS` | `25` | the spread, in hundredths of a percent |
+| `WALLET_FX_FEE_BPS` | `50` | the fee, in hundredths of a percent |
+
+Riel have two decimal places here, as in ISO 4217, so 100 is 1.00 KHR. The ledger and the emails already worked that way, even though shops use whole riel.
+
+In the ledger, a conversion is two entries in each currency, and two more for the fee. The `fx` accounts take what customers sell and pay what they buy, so they hold our position and the spread. Fees go to `fx_fees`.
+
 ## Webhooks
 
 A webhook to your own computer is refused unless you allow it, so put this in `.env`, as `.env.example` does, and restart `make run-all`:
@@ -243,7 +295,7 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, unsent emails |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, no exchange rate, unsent emails |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -260,7 +312,10 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 | `GET /v1/wallets/{id}` | one wallet | token |
 | `GET /v1/wallets/{id}/balance` | its balance | token |
 | `GET /v1/wallets/{id}/entries` | its history, in pages (`limit`, `cursor`) | token |
-| `POST /v1/wallets/{id}/deposits` | add money | token, `Idempotency-Key` |
+| `POST /v1/wallets/{id}/deposits` | add money, in the wallet's own currency | token, `Idempotency-Key` |
+| `POST /v1/fx/quotes` | a price for converting between two of your wallets | token |
+| `GET /v1/fx/quotes/{id}` | one quote: `open`, `used` or `expired` | token |
+| `POST /v1/fx/conversions` | use a quote | token, `Idempotency-Key` |
 | `POST /v1/transfers` | move money to another wallet | token, `Idempotency-Key` |
 | `POST /v1/webhooks/endpoints` | add an endpoint (`url`, `event_types`) and get its secret | token |
 | `GET /v1/webhooks/endpoints` | your endpoints, and why one is off | token |
@@ -278,10 +333,11 @@ A receiver answers with any 2xx within the time limit. The same event can arrive
 cmd/                 one small main per program
 internal/
   auth/              accounts, passwords, tokens
+  fx/                exchange rates, spread, fees and rounding
   gateway/           routes, proxy, rate limits, CORS
   notification/      transfer emails, retries and dead letters
   transfer/          the transfer saga, its worker and gRPC server
-  wallet/            ledger, holds, REST and gRPC servers
+  wallet/            ledger, holds, conversions, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
   webhook/           endpoints, secrets, deliveries and the worker that sends them

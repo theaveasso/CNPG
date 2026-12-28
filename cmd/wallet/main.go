@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/theaveasso/cnpg/db"
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/fx"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
@@ -131,7 +133,18 @@ func run() error {
 	)
 
 	walletStore := wallet.NewStore(pgpool)
-	walletSvc := wallet.NewService(walletStore)
+	providers, err := fxProviders(cfg)
+	if err != nil {
+		return err
+	}
+	if len(providers) == 0 {
+		logger.Warn("no exchange rates: set WALLET_FX_RATES_URL to allow conversions")
+	}
+	walletSvc := wallet.NewService(walletStore).WithFX(wallet.FX{
+		Rates:    fx.Rates{Providers: providers, MaxAge: cfg.FXMaxRateAge},
+		Charges:  fx.Charges{SpreadBps: int64(cfg.FXSpreadBps), FeeBps: int64(cfg.FXFeeBps)},
+		QuoteTTL: cfg.FXQuoteTTL,
+	})
 	keys := idempotency.NewStore(pgpool, rdb)
 
 	// Without Redis or NATS, money still moves: replies come from Postgres, and events wait in the outbox.
@@ -153,6 +166,7 @@ func run() error {
 	var work sync.WaitGroup
 	work.Go(func() { outbox.NewRelay(pgpool, js, logger).Run(workCtx) })
 	work.Go(func() { walletStore.ExpireHolds(workCtx) })
+	work.Go(func() { walletStore.CleanupQuotes(workCtx, time.Hour) })
 	defer func() {
 		stopWork()
 		work.Wait()
@@ -196,4 +210,18 @@ func run() error {
 	})
 
 	return g.Wait()
+}
+
+func fxProviders(cfg Config) ([]fx.Provider, error) {
+	var providers []fx.Provider
+	for _, u := range []*url.URL{cfg.FXRatesURL, cfg.FXFallbackURL} {
+		if u != nil {
+			providers = append(providers, fx.NewHTTP(u))
+		}
+	}
+	if len(providers) > 0 || cfg.Env != "dev" {
+		return providers, nil
+	}
+	offline, err := fx.Offline()
+	return []fx.Provider{offline}, err
 }

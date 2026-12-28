@@ -28,6 +28,10 @@ sql:
           emit_enum_valid_method: true
           initialisms: [id, fx]
           overrides: &overrides
+            - column: "fx_quotes.price"
+              go_type: github.com/theaveasso/cnpg/internal/fx.Price
+            - column: "fx_quotes.mid_price"
+              go_type: github.com/theaveasso/cnpg/internal/fx.Price
             - column: "*.trace_context"
               go_type: go.opentelemetry.io/otel/propagation.MapCarrier
             - db_type: uuid

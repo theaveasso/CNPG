@@ -70,6 +70,42 @@ func (s *GRPCServer) Deposit(ctx context.Context, req *walletv1.DepositRequest) 
 	return resp, nil
 }
 
+func (s *GRPCServer) CreateQuote(ctx context.Context, req *walletv1.CreateQuoteRequest) (*walletv1.CreateQuoteResponse, error) {
+	q, err := s.svc.As(caller(ctx)).CreateQuote(ctx, QuoteRequest{
+		From:       req.GetFromWalletId(),
+		To:         req.GetToWalletId(),
+		SellAmount: req.GetSellAmountMinor(),
+		BuyAmount:  req.GetBuyAmountMinor(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.CreateQuoteResponse{Quote: toProtoQuote(q)}, nil
+}
+
+func (s *GRPCServer) GetQuote(ctx context.Context, req *walletv1.GetQuoteRequest) (*walletv1.GetQuoteResponse, error) {
+	q, err := s.svc.As(caller(ctx)).Quote(ctx, req.GetQuoteId())
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.GetQuoteResponse{Quote: toProtoQuote(q)}, nil
+}
+
+func (s *GRPCServer) ConvertQuote(ctx context.Context, req *walletv1.ConvertQuoteRequest) (*walletv1.ConvertQuoteResponse, error) {
+	resp := &walletv1.ConvertQuoteResponse{}
+	err := s.once(ctx, req, resp, func(svc *Service) (proto.Message, error) {
+		q, err := svc.Convert(ctx, req.GetQuoteId())
+		if err != nil {
+			return nil, err
+		}
+		return &walletv1.ConvertQuoteResponse{Quote: toProtoQuote(q)}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 func (s *GRPCServer) CreateWallet(ctx context.Context, req *walletv1.CreateWalletRequest) (*walletv1.CreateWalletResponse, error) {
 	acc, err := s.svc.CreateWallet(ctx, caller(ctx).String(), req.GetCurrency())
 	if err != nil {
@@ -126,6 +162,7 @@ func toProtoEntries(page EntryPage) *walletv1.ListEntriesResponse {
 			Direction:     toProtoDirection(e.Direction),
 			Amount:        toProtoMoney(Money{Amount: e.Amount, Currency: e.Currency}),
 			CreateTime:    timestamppb.New(e.CreatedAt),
+			Description:   e.Description,
 		}
 	}
 	return out
@@ -163,6 +200,38 @@ func toProtoDeposit(d Transaction, wid string, amount Money) *walletv1.DepositRe
 		Amount:        toProtoMoney(amount),
 		CreateTime:    timestamppb.New(d.Transaction.CreatedAt),
 	}
+}
+
+func toProtoQuote(q Quote) *walletv1.Quote {
+	out := &walletv1.Quote{
+		Id:           q.ID.String(),
+		Status:       walletv1.QuoteStatus_QUOTE_STATUS_OPEN,
+		FromWalletId: q.FromWalletID.String(),
+		ToWalletId:   q.ToWalletID.String(),
+		Sell:         toProtoMoney(Money{Amount: q.SellAmount, Currency: q.SellCurrency}),
+		Buy:          toProtoMoney(Money{Amount: q.BuyAmount, Currency: q.BuyCurrency}),
+		Fee:          toProtoMoney(Money{Amount: q.Fee, Currency: q.SellCurrency}),
+		Total:        toProtoMoney(Money{Amount: q.SellAmount + q.Fee, Currency: q.SellCurrency}),
+		Spread:       toProtoMoney(Money{Amount: q.Spread, Currency: q.BuyCurrency}),
+		Rate: &walletv1.ExchangeRate{
+			Base:     q.BaseCurrency,
+			Quote:    quoteCurrency(q.FXQuote),
+			Mid:      q.MidPrice.String(),
+			Customer: q.Price.String(),
+			Source:   q.RateSource,
+			AsOfTime: timestamppb.New(q.RateAsOf),
+		},
+		CreateTime: timestamppb.New(q.CreatedAt),
+		ExpireTime: timestamppb.New(q.ExpiresAt),
+	}
+	switch {
+	case q.TransactionID != nil:
+		out.Status = walletv1.QuoteStatus_QUOTE_STATUS_USED
+		out.TransactionId = q.TransactionID.String()
+	case q.Expired:
+		out.Status = walletv1.QuoteStatus_QUOTE_STATUS_EXPIRED
+	}
+	return out
 }
 
 func toProtoHold(h Hold) *walletv1.Hold {

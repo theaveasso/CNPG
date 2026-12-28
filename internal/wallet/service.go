@@ -26,10 +26,11 @@ const (
 type Service struct {
 	store *Store
 	user  *uuid.UUID
+	fx    FX
 }
 
 type EntryPage struct {
-	Entries    []Entry
+	Entries    []HistoryEntry
 	NextCursor string
 }
 
@@ -38,11 +39,15 @@ func NewService(store *Store) *Service {
 }
 
 func (s *Service) As(user uuid.UUID) *Service {
-	return &Service{store: s.store, user: &user}
+	c := *s
+	c.user = &user
+	return &c
 }
 
 func (s *Service) anyone() *Service {
-	return &Service{store: s.store}
+	c := *s
+	c.user = nil
+	return &c
 }
 
 func (s *Service) sees(acc Account) bool {
@@ -53,7 +58,9 @@ func (s *Service) sees(acc Account) bool {
 }
 
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx), user: s.user}
+	c := *s
+	c.store = s.store.WithTx(tx)
+	return &c
 }
 
 func (s *Service) CreateWallet(ctx context.Context, id, currency string) (Account, error) {
@@ -117,7 +124,6 @@ func (s *Service) Deposit(ctx context.Context, id string, amount Money) (Transac
 		return Transaction{}, err
 	}
 	if amount.Currency != w.Currency {
-		// TODO: Implemnt cross currency deposit
 		v.Add("currency", "must match the wallet's currency, "+w.Currency)
 		return Transaction{}, v.Err()
 	}

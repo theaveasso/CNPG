@@ -17,7 +17,9 @@ const serviceConfig = `{
 		"name": [
 			{"service": "wallet.v1.WalletService", "method": "GetWallet"},
 			{"service": "wallet.v1.WalletService", "method": "GetBalance"},
-			{"service": "wallet.v1.WalletService", "method": "ListEntries"}
+			{"service": "wallet.v1.WalletService", "method": "ListEntries"},
+			{"service": "wallet.v1.WalletService", "method": "CreateQuote"},
+			{"service": "wallet.v1.WalletService", "method": "GetQuote"}
 		],
 		"retryPolicy": {
 			"maxAttempts": 3,
@@ -29,6 +31,7 @@ const serviceConfig = `{
 	}, {
 		"name": [
 			{"service": "wallet.v1.WalletService", "method": "Deposit"},
+			{"service": "wallet.v1.WalletService", "method": "ConvertQuote"},
 			{"service": "wallet.v1.WalletService", "method": "PlaceHold"},
 			{"service": "wallet.v1.WalletService", "method": "CaptureHold"},
 			{"service": "wallet.v1.WalletService", "method": "ReleaseHold"}

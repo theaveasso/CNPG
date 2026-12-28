@@ -144,6 +144,12 @@ services:
       WALLET_NATS_URL: nats://nats:4222
       WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       WALLET_TRANSFER_PUBLIC_KEY_FILE: /run/secrets/transfer_public_key
+      WALLET_FX_RATES_URL: ${WALLET_FX_RATES_URL:-}
+      WALLET_FX_FALLBACK_URL: ${WALLET_FX_FALLBACK_URL:-}
+      WALLET_FX_MAX_RATE_AGE: ${WALLET_FX_MAX_RATE_AGE:-}
+      WALLET_FX_QUOTE_TTL: ${WALLET_FX_QUOTE_TTL:-}
+      WALLET_FX_SPREAD_BPS: ${WALLET_FX_SPREAD_BPS:-}
+      WALLET_FX_FEE_BPS: ${WALLET_FX_FEE_BPS:-}
     secrets: [auth_public_key, transfer_public_key]
     depends_on:
       wallet-migrate: {condition: service_completed_successfully}

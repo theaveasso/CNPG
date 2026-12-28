@@ -26,6 +26,7 @@ type (
 	entryResponse struct {
 		ID            int64     `json:"id"`
 		TransactionID uuid.UUID `json:"transaction_id"`
+		Description   string    `json:"description"`
 		Direction     Direction `json:"direction"`
 		Amount        Money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
@@ -58,6 +59,7 @@ func toEntries(page EntryPage) entriesResponse {
 		out.Entries[i] = entryResponse{
 			ID:            e.ID,
 			TransactionID: e.TransactionID,
+			Description:   e.Description,
 			Direction:     e.Direction,
 			Amount:        Money{Amount: e.Amount, Currency: e.Currency},
 			CreatedAt:     e.CreatedAt,

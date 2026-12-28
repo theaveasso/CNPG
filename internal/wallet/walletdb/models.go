@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/theaveasso/cnpg/internal/fx"
 )
 
 type AccountKind string
@@ -198,6 +199,31 @@ type Entry struct {
 	Amount    int64     `json:"amount"`
 	Currency  string    `json:"currency"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type FXQuote struct {
+	ID           uuid.UUID `json:"id"`
+	OwnerID      uuid.UUID `json:"owner_id"`
+	FromWalletID uuid.UUID `json:"from_wallet_id"`
+	ToWalletID   uuid.UUID `json:"to_wallet_id"`
+	SellCurrency string    `json:"sell_currency"`
+	SellAmount   int64     `json:"sell_amount"`
+	BuyCurrency  string    `json:"buy_currency"`
+	BuyAmount    int64     `json:"buy_amount"`
+	// In the sell currency, on top of sell_amount.
+	Fee int64 `json:"fee"`
+	// In the buy currency, already taken out of buy_amount.
+	Spread       int64    `json:"spread"`
+	BaseCurrency string   `json:"base_currency"`
+	MidPrice     fx.Price `json:"mid_price"`
+	// What one base_currency costs in the other currency, in ten-billionths. mid_price is the same before the spread.
+	Price      fx.Price  `json:"price"`
+	RateSource string    `json:"rate_source"`
+	RateAsOf   time.Time `json:"rate_as_of"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	// The conversion that used the quote.
+	TransactionID *uuid.UUID `json:"transaction_id"`
 }
 
 type Hold struct {

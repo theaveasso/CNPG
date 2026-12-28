@@ -23,7 +23,20 @@ SELECT 'holds account off: ' || b.currency FROM account_balances b
 JOIN accounts a ON a.id = b.account_id
 WHERE a.kind = 'system' AND a.name = 'holds' AND b.balance <> (
     SELECT coalesce(sum(h.amount), 0) FROM holds h
-    WHERE h.currency = b.currency AND h.status = 'held')`
+    WHERE h.currency = b.currency AND h.status = 'held')
+UNION ALL
+SELECT 'fx position off: ' || b.currency FROM account_balances b
+JOIN accounts a ON a.id = b.account_id
+WHERE a.kind = 'system' AND a.name = 'fx' AND b.balance <> (
+    SELECT coalesce(sum(CASE WHEN q.sell_currency = b.currency THEN q.sell_amount ELSE -q.buy_amount END), 0)
+    FROM fx_quotes q
+    WHERE q.transaction_id IS NOT NULL AND b.currency IN (q.sell_currency, q.buy_currency))
+UNION ALL
+SELECT 'fx fees off: ' || b.currency FROM account_balances b
+JOIN accounts a ON a.id = b.account_id
+WHERE a.kind = 'system' AND a.name = 'fx_fees' AND b.balance <> (
+    SELECT coalesce(sum(q.fee), 0) FROM fx_quotes q
+    WHERE q.transaction_id IS NOT NULL AND q.sell_currency = b.currency)`
 
 func checkBooks(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()

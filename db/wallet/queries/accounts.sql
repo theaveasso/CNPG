@@ -21,6 +21,8 @@ SELECT * FROM account_balances
 WHERE account_id = $1;
 
 -- name: LockAccount :one
+-- Debits of one wallet take turns. Plain FOR UPDATE would also stop credits to it,
+-- and two conversions in opposite directions would deadlock.
 SELECT id FROM accounts
 WHERE id = $1
-FOR UPDATE;
+FOR NO KEY UPDATE;

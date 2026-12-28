@@ -10,11 +10,13 @@ tests:
       - {series: 'http_request_duration_seconds_count{service="wallet",code="500"}', values: '0+1x60'}
       - {series: 'rpc_duration_seconds_count{service="wallet",code="FailedPrecondition"}', values: '0+100x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '5x60'}
+      - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '3x60'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
     alert_rule_test:
       - {eval_time: 10m, alertname: ServiceDown}
       - {eval_time: 10m, alertname: HighErrorRate}
       - {eval_time: 10m, alertname: OutboxStuck}
+      - {eval_time: 10m, alertname: ExchangeRatesUnavailable}
       - {eval_time: 10m, alertname: NewDeadLetters}
 
   - name: some failing receivers raise nothing
@@ -63,6 +65,7 @@ tests:
       - {series: 'rpc_duration_seconds_count{service="transfer",code="OK"}', values: '0+50x60'}
       - {series: 'rpc_duration_seconds_count{service="transfer",code="Internal"}', values: '0+50x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '120x60'}
+      - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '0x30 1x30'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
     alert_rule_test:
       - {eval_time: 30s, alertname: ServiceDown}
@@ -83,6 +86,11 @@ tests:
         exp_alerts:
           - exp_labels: {service: wallet}
             exp_annotations: {summary: "wallet: the oldest event has waited 2m 0s"}
+      - eval_time: 10m
+        alertname: ExchangeRatesUnavailable
+        exp_alerts:
+          - exp_labels: {service: wallet}
+            exp_annotations: {summary: "Conversions are refused: no provider has a fresh exchange rate"}
       - eval_time: 10m
         alertname: NewDeadLetters
         exp_alerts:
