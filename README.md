@@ -21,6 +21,9 @@ flowchart TD
     client["Client"] -- "HTTP + JSON" --> gw["Gateway :8080"]
     gw -- "HTTP" --> auth["Auth :8082"]
     gw -- "gRPC" --> wallet["Wallet :9081"]
+    gw -- "gRPC" --> transfer["Transfer :9083"]
+    transfer -- "hold, capture, release" --> wallet
+    transfer --> tdb[("Postgres: transfer")]
     gw -- "rate limits" --> redis[("Redis")]
     auth --> adb[("Postgres: auth")]
     wallet -- "ledger, idempotency keys, outbox" --> wdb[("Postgres: wallet")]
@@ -33,7 +36,8 @@ flowchart TD
 |---|---|
 | **gateway** | The public API: checks tokens, limits requests, handles CORS, forwards to the services |
 | **auth** | Accounts, passwords, access tokens and refresh tokens |
-| **wallet** | The ledger, transfers, idempotency and events |
+| **wallet** | The ledger, holds, idempotency and events |
+| **transfer** | Moves money between wallets as a saga: hold, then capture or release |
 | **eventlog** | A small durable consumer that prints wallet events |
 
 ## What's inside
@@ -71,6 +75,7 @@ docker compose up -d --wait
 make keys
 make migrate-up SERVICE=wallet
 make migrate-up SERVICE=auth
+make migrate-up SERVICE=transfer
 ```
 
 Then start each of these in its own terminal, in this order:
@@ -78,6 +83,7 @@ Then start each of these in its own terminal, in this order:
 ```bash
 make run-auth
 make run-wallet
+make run-transfer
 make run-gateway
 make run-eventlog
 ```

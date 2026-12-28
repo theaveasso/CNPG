@@ -1,0 +1,50 @@
+package transferclient
+
+import (
+	"fmt"
+	"time"
+
+	transferv1 "github.com/theaveasso/cnpg/gen/transfer/v1"
+	"github.com/theaveasso/cnpg/internal/platform/grpcx"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+)
+
+const serviceConfig = `{
+	"loadBalancingConfig": [{"round_robin": {}}],
+	"methodConfig": [{
+		"name": [
+			{"service": "transfer.v1.TransferService", "method": "CreateTransfer"}
+		],
+		"retryPolicy": {
+			"maxAttempts": 2,
+			"initialBackoff": "0.2s",
+			"maxBackoff": "2s",
+			"backoffMultiplier": 2,
+			"retryableStatusCodes": ["UNAVAILABLE", "ABORTED"]
+		}
+	}],
+	"retryThrottling": {"maxTokens": 10, "tokenRatio": 0.1}
+}`
+
+type Client struct {
+	transferv1.TransferServiceClient
+	conn *grpc.ClientConn
+}
+
+func New(target string, timeout time.Duration, opts ...grpc.DialOption) (*Client, error) {
+	opts = append([]grpc.DialOption{
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultServiceConfig(serviceConfig),
+		grpc.WithChainUnaryInterceptor(grpcx.PropagateRequestID, grpcx.Deadline(timeout)),
+	}, opts...)
+	conn, err := grpc.NewClient(target, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("transfer client: %w", err)
+	}
+	return &Client{TransferServiceClient: transferv1.NewTransferServiceClient(conn), conn: conn}, nil
+}
+
+func (c *Client) Close() error {
+	return c.conn.Close()
+}

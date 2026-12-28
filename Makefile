@@ -48,7 +48,7 @@ test: export GATEWAY_TEST_REDIS_URL = redis://localhost:6379
 test:
 	go test -count=1 ./...
 
-.PHONY: run-gateway run-wallet run-auth keys run-eventlog
+.PHONY: run-gateway run-wallet run-auth run-transfer keys run-eventlog
 
 -include .env
 export
@@ -58,6 +58,9 @@ run-gateway:
 
 run-wallet:
 	go run ./cmd/wallet
+
+run-transfer:
+	go run ./cmd/transfer
 
 run-eventlog:
 	go run ./cmd/eventlog

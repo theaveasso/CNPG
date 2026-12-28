@@ -24,11 +24,6 @@ type (
 	depositRequest struct {
 		money
 	}
-	transferRequest struct {
-		money
-		From string `json:"from"`
-		To   string `json:"to"`
-	}
 	walletResponse struct {
 		ID        string    `json:"id"`
 		OwnerID   string    `json:"owner_id"`
@@ -53,13 +48,6 @@ type (
 	depositResponse struct {
 		TransactionID string    `json:"transaction_id"`
 		WalletID      string    `json:"wallet_id"`
-		Amount        money     `json:"amount"`
-		CreatedAt     time.Time `json:"created_at"`
-	}
-	transferResponse struct {
-		TransactionID string    `json:"transaction_id"`
-		From          string    `json:"from"`
-		To            string    `json:"to"`
 		Amount        money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
 	}
@@ -148,34 +136,6 @@ func (h *walletHandler) deposit(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, r, http.StatusCreated, depositResponse{
 		TransactionID: resp.GetTransactionId(),
 		WalletID:      resp.GetWalletId(),
-		Amount:        fromProtoMoney(resp.GetAmount()),
-		CreatedAt:     resp.GetCreateTime().AsTime(),
-	})
-	return nil
-}
-
-func (h *walletHandler) transfer(w http.ResponseWriter, r *http.Request) error {
-	var req transferRequest
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
-		return err
-	}
-
-	var header metadata.MD
-	resp, err := h.client.Transfer(withCallerToken(r), &walletv1.TransferRequest{
-		IdempotencyKey: r.Header.Get(idempotency.KeyHeader),
-		FromWalletId:   req.From,
-		ToWalletId:     req.To,
-		Amount:         toProtoMoney(req.money)},
-		grpc.Header(&header))
-	if err != nil {
-		return err
-	}
-	copyReplayed(w, header)
-
-	httpx.WriteJSON(w, r, http.StatusCreated, &transferResponse{
-		TransactionID: resp.GetTransactionId(),
-		From:          resp.GetFromWalletId(),
-		To:            resp.GetToWalletId(),
 		Amount:        fromProtoMoney(resp.GetAmount()),
 		CreatedAt:     resp.GetCreateTime().AsTime(),
 	})

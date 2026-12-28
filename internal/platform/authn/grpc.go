@@ -39,3 +39,10 @@ func (v *Verifier) UnaryInterceptor(public ...string) grpc.UnaryServerIntercepto
 func WithToken(ctx context.Context, token string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, authMetadataKey, "Bearer "+token)
 }
+
+func ForwardToken(ctx context.Context) context.Context {
+	for _, v := range metadata.ValueFromIncomingContext(ctx, authMetadataKey) {
+		ctx = metadata.AppendToOutgoingContext(ctx, authMetadataKey, v)
+	}
+	return ctx
+}

@@ -10,14 +10,16 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/transfer/transferclient"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 )
 
 const authTimeout = 5 * time.Second
 
 type Config struct {
-	AuthURL   *url.URL             // the auth service, over HTTP
-	Wallet    *walletclient.Client // the wallet service, over gRPC
+	AuthURL   *url.URL               // the auth service, over HTTP
+	Wallet    *walletclient.Client   // the wallet service, over gRPC
+	Transfer  *transferclient.Client // the transfer service, over gRPC
 	Verifier  *authn.Verifier
 	Redis     *redis.Client // the rate limiters' buckets
 	IPLimit   int           // requests per minute from one IP address, to public routes
@@ -50,7 +52,9 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}/balance", private(wallet.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(wallet.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", private(wallet.listEntries))
-	mux.Handle("POST /v1/transfers", private(wallet.transfer))
+
+	transfer := &transferHandler{client: cfg.Transfer}
+	mux.Handle("POST /v1/transfers", private(transfer.create))
 
 	mux.HandleFunc("/", httpx.NotFound)
 

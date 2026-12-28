@@ -18,6 +18,7 @@ type Config struct {
 	LogLevel        slog.Level
 	LogFormat       string
 	WalletAddr      string
+	TransferAddr    string
 	RedisURL        string
 	PublicKeyFile   string
 	IPLimit         int
@@ -33,6 +34,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		ShutdownTimeout: env.Duration("GATEWAY_SHUTDOWN_TIMEOUT", 10*time.Second),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		WalletAddr:      env.String("GATEWAY_WALLET_ADDR", "dns:///localhost:9081"),
+		TransferAddr:    env.String("GATEWAY_TRANSFER_ADDR", "dns:///localhost:9083"),
 		RedisURL:        env.String("GATEWAY_REDIS_URL", "redis://localhost:6379/0"),
 		PublicKeyFile:   env.Required("GATEWAY_AUTH_PUBLIC_KEY_FILE"),
 		IPLimit:         env.Int("GATEWAY_IP_LIMIT", 20),

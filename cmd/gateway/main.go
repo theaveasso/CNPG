@@ -16,6 +16,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/redis"
+	"github.com/theaveasso/cnpg/internal/transfer/transferclient"
 	"github.com/theaveasso/cnpg/internal/wallet/walletclient"
 )
 
@@ -55,11 +56,18 @@ func main() {
 		os.Exit(1)
 	}
 
+	transfer, err := transferclient.New(cfg.TransferAddr, 10*time.Second)
+	if err != nil {
+		logger.Error("transfer client", "err", err)
+		os.Exit(1)
+	}
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: gateway.New(gateway.Config{
 			AuthURL:   cfg.AuthURL,
 			Wallet:    wallet,
+			Transfer:  transfer,
 			Verifier:  authn.NewVerifier(pub),
 			Redis:     rdb,
 			IPLimit:   cfg.IPLimit,
@@ -79,6 +87,7 @@ func main() {
 	defer stop()
 	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
 
+	transfer.Close()
 	wallet.Close()
 	rdb.Close()
 
@@ -86,5 +95,5 @@ func main() {
 		logger.Error("server failed", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("wallet and redis clients closed")
+	logger.Info("transfer, wallet and redis clients closed")
 }
