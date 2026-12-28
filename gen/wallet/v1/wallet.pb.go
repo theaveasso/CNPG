@@ -1508,9 +1508,11 @@ type PlaceHoldRequest struct {
 	WalletId string                 `protobuf:"bytes,2,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
 	Amount   *Money                 `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
 	// How long the hold lasts. 0 means until it is captured or released.
-	TtlSeconds    int64 `protobuf:"varint,4,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TtlSeconds int64 `protobuf:"varint,4,opt,name=ttl_seconds,json=ttlSeconds,proto3" json:"ttl_seconds,omitempty"`
+	// For a refund, the captured hold that paid this wallet. Refunds can't add up to more than it.
+	RefundOfHoldId string `protobuf:"bytes,5,opt,name=refund_of_hold_id,json=refundOfHoldId,proto3" json:"refund_of_hold_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PlaceHoldRequest) Reset() {
@@ -1569,6 +1571,13 @@ func (x *PlaceHoldRequest) GetTtlSeconds() int64 {
 		return x.TtlSeconds
 	}
 	return 0
+}
+
+func (x *PlaceHoldRequest) GetRefundOfHoldId() string {
+	if x != nil {
+		return x.RefundOfHoldId
+	}
+	return ""
 }
 
 type PlaceHoldResponse struct {
@@ -1991,13 +2000,14 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\vcreate_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"createTime\x12;\n" +
 	"\vexpire_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"expireTime\"\x93\x01\n" +
+	"expireTime\"\xbe\x01\n" +
 	"\x10PlaceHoldRequest\x12\x17\n" +
 	"\ahold_id\x18\x01 \x01(\tR\x06holdId\x12\x1b\n" +
 	"\twallet_id\x18\x02 \x01(\tR\bwalletId\x12(\n" +
 	"\x06amount\x18\x03 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\x12\x1f\n" +
 	"\vttl_seconds\x18\x04 \x01(\x03R\n" +
-	"ttlSeconds\"8\n" +
+	"ttlSeconds\x12)\n" +
+	"\x11refund_of_hold_id\x18\x05 \x01(\tR\x0erefundOfHoldId\"8\n" +
 	"\x11PlaceHoldResponse\x12#\n" +
 	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"O\n" +
 	"\x12CaptureHoldRequest\x12\x17\n" +

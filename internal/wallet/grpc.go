@@ -116,7 +116,7 @@ func (s *GRPCServer) CreateWallet(ctx context.Context, req *walletv1.CreateWalle
 }
 
 func (s *GRPCServer) PlaceHold(ctx context.Context, req *walletv1.PlaceHoldRequest) (*walletv1.PlaceHoldResponse, error) {
-	h, err := s.svc.As(caller(ctx)).PlaceHold(ctx, req.GetHoldId(), req.GetWalletId(), fromProtoMoney(req.GetAmount()), req.GetTtlSeconds())
+	h, err := s.svc.As(caller(ctx)).PlaceRefundHold(ctx, req.GetHoldId(), req.GetWalletId(), fromProtoMoney(req.GetAmount()), req.GetTtlSeconds(), req.GetRefundOfHoldId())
 	if err != nil {
 		return nil, err
 	}

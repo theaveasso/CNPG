@@ -64,6 +64,10 @@ func compose(evt events.Event) (Message, bool, error) {
 		m.UserID = t.To.OwnerID
 		m.Subject = "You received " + money(t.Amount, t.To.Currency)
 		m.Body = "It's in your wallet, ready to spend."
+		if t.RefundOf != nil {
+			m.Subject = "You got " + money(t.Amount, t.To.Currency) + " back"
+			m.Body = "It's a refund of your transfer " + t.RefundOf.String() + ", and it's in your wallet."
+		}
 	default:
 		return m, false, nil
 	}

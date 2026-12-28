@@ -154,6 +154,8 @@ func TestNotifyMessages(t *testing.T) {
 			"Your transfer of 3.00 USD didn't go through", "insufficient funds"},
 		{"received", walletevents.TransferCompleted, walletevents.Transfer{To: walletevents.Wallet{OwnerID: user, Currency: "KHR"}, Amount: 5},
 			"You received 0.05 KHR", "ready to spend"},
+		{"got a refund", walletevents.TransferCompleted, walletevents.Transfer{To: walletevents.Wallet{OwnerID: user, Currency: "USD"}, Amount: 300, RefundOf: &user},
+			"You got 3.00 USD back", "refund of your transfer"},
 		{"in review", transferevents.TransferReviewRequired, transferevents.Transfer{OwnerID: user, Amount: 150_000, Currency: "USD"},
 			"We are checking your transfer of 1500.00 USD", "set aside"},
 		{"review expired", transferevents.TransferFailed, transferevents.Transfer{OwnerID: user, Amount: 150_000, Currency: "USD", FailureCode: "review_expired"},

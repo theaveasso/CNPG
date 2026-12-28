@@ -177,10 +177,19 @@ func (s *Service) ListEntries(ctx context.Context, id, cursor string, limit int)
 }
 
 func (s *Service) PlaceHold(ctx context.Context, holdID, walletID string, amount Money, ttlSeconds int64) (Hold, error) {
+	return s.PlaceRefundHold(ctx, holdID, walletID, amount, ttlSeconds, "")
+}
+
+// PlaceRefundHold is PlaceHold, for a refund when refundOf isn't empty.
+func (s *Service) PlaceRefundHold(ctx context.Context, holdID, walletID string, amount Money, ttlSeconds int64, refundOf string) (Hold, error) {
 	var v apperr.ValidationError
 	id := checkUUID("hold_id", holdID, &v)
 	checkAmount(amount, &v)
 	checkCurrency(amount.Currency, &v)
+	var original uuid.UUID
+	if refundOf != "" {
+		original = checkUUID("refund_of_hold_id", refundOf, &v)
+	}
 	if ttlSeconds < 0 || ttlSeconds > MaxHoldTTLSeconds {
 		v.Add("ttl_seconds", fmt.Sprintf("must be between 0 and %d", MaxHoldTTLSeconds))
 	}
@@ -193,6 +202,9 @@ func (s *Service) PlaceHold(ctx context.Context, holdID, walletID string, amount
 	}
 	if err := v.Err(); err != nil {
 		return Hold{}, err
+	}
+	if refundOf != "" {
+		return s.store.PlaceRefundHold(ctx, id, w, amount, ttlSeconds, original)
 	}
 	return s.store.PlaceHold(ctx, id, w, amount, ttlSeconds)
 }

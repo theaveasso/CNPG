@@ -48,6 +48,11 @@ var checks = []string{
 	FROM account_balances b JOIN accounts a ON a.id = b.account_id
 	WHERE a.kind = 'wallet' AND b.balance < 0`,
 
+	`SELECT 'refunds_too_big', paid.id::text, paid.currency, paid.amount, sum(refund.amount)::bigint
+	FROM holds refund JOIN holds paid ON paid.id = refund.refund_of
+	WHERE refund.status <> 'released'
+	GROUP BY paid.id HAVING sum(refund.amount) > paid.amount`,
+
 	systemAccount(HoldsAccount, "holds_account", `
 		SELECT currency, amount FROM holds WHERE status = 'held'`),
 

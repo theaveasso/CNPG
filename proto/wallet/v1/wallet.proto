@@ -201,6 +201,9 @@ message PlaceHoldRequest {
 
     // How long the hold lasts. 0 means until it is captured or released.
     int64 ttl_seconds = 4;
+
+    // For a refund, the captured hold that paid this wallet. Refunds can't add up to more than it.
+    string refund_of_hold_id = 5;
 }
 message PlaceHoldResponse {
     Hold hold = 1;

@@ -144,11 +144,15 @@ func (s *Service) step(ctx context.Context, t Transfer) (next Status, reason str
 }
 
 func (s *Service) hold(ctx context.Context, t Transfer) error {
-	_, err := s.wallet.PlaceHold(ctx, &walletv1.PlaceHoldRequest{
+	req := &walletv1.PlaceHoldRequest{
 		HoldId:   t.ID.String(),
 		WalletId: t.FromWalletID.String(),
 		Amount:   &walletv1.Money{AmountMinor: t.Amount, Currency: t.Currency},
-	})
+	}
+	if t.RefundOf != nil {
+		req.RefundOfHoldId = t.RefundOf.String()
+	}
+	_, err := s.wallet.PlaceHold(ctx, req)
 	return err
 }
 

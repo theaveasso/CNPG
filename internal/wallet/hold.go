@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,6 +18,8 @@ var (
 	ErrHoldSettled       = fmt.Errorf("hold already settled another way: %w", apperr.ErrConflict)
 	ErrHoldExpired       = apperr.NewRule("hold_expired", "this hold has expired")
 	ErrHoldMismatch      = fmt.Errorf("hold id already used for something else: %w", apperr.ErrConflict)
+	ErrNotRefundable     = apperr.NewRule("not_refundable", "only money this wallet received can be refunded")
+	ErrRefundTooBig      = apperr.NewRule("refund_too_big", "refunds can't add up to more than the transfer")
 )
 
 const (
@@ -34,6 +37,15 @@ type (
 )
 
 func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Money, ttlSeconds int64) (Hold, error) {
+	return s.placeHold(ctx, id, w, money, ttlSeconds, nil)
+}
+
+// PlaceRefundHold holds money that w received through the captured hold refundOf, to give it back.
+func (s *Store) PlaceRefundHold(ctx context.Context, id uuid.UUID, w Account, money Money, ttlSeconds int64, refundOf uuid.UUID) (Hold, error) {
+	return s.placeHold(ctx, id, w, money, ttlSeconds, &refundOf)
+}
+
+func (s *Store) placeHold(ctx context.Context, id uuid.UUID, w Account, money Money, ttlSeconds int64, refundOf *uuid.UUID) (Hold, error) {
 	var hold Hold
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
 		if _, err := q.LockAccount(ctx, w.ID); err != nil {
@@ -47,6 +59,11 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("get hold %s: %w", id, err)
+		}
+		if refundOf != nil {
+			if err := checkRefund(ctx, q, *refundOf, w, money); err != nil {
+				return err
+			}
 		}
 
 		b, err := q.GetAccountBalance(ctx, w.ID)
@@ -63,7 +80,7 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 		}
 
 		posted, err := insertTransaction(ctx, q, NewTransaction{
-			Description: "hold",
+			Description: describeHold("hold", refundOf),
 			Postings: []Posting{
 				{AccountID: w.ID, Direction: Debit, Amount: money.Amount, Currency: money.Currency},
 				{AccountID: holds.ID, Direction: Credit, Amount: money.Amount, Currency: money.Currency},
@@ -79,6 +96,7 @@ func (s *Store) PlaceHold(ctx context.Context, id uuid.UUID, w Account, money Mo
 			Amount:     money.Amount,
 			Currency:   money.Currency,
 			HoldTxID:   posted.ID,
+			RefundOf:   refundOf,
 			TtlSeconds: ttlSeconds,
 		})
 		return err
@@ -145,7 +163,7 @@ func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus,
 		}
 
 		posted, err := insertTransaction(ctx, q, NewTransaction{
-			Description: "hold " + string(status),
+			Description: describeHold("hold "+string(status), hold.RefundOf),
 			Postings: []Posting{
 				{AccountID: holds.ID, Direction: Debit, Amount: hold.Amount, Currency: hold.Currency},
 				{AccountID: dst, Direction: Credit, Amount: hold.Amount, Currency: hold.Currency},
@@ -173,6 +191,37 @@ func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus,
 		return Hold{}, fmt.Errorf("settleHold %w", err)
 	}
 	return settled, nil
+}
+
+// checkRefund needs w to be locked. Every refund of one payment leaves the wallet that got it,
+// so two of them can't both take the last of it.
+func checkRefund(ctx context.Context, q *walletdb.Queries, original uuid.UUID, w Account, money Money) error {
+	paid, err := q.GetHoldByID(ctx, original)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotRefundable
+	}
+	if err != nil {
+		return fmt.Errorf("get hold %s: %w", original, err)
+	}
+	if paid.Status != HoldStatusCaptured || *paid.SettledTo != w.ID {
+		return ErrNotRefundable
+	}
+	refunded, err := q.SumRefundHolds(ctx, original)
+	if err != nil {
+		return fmt.Errorf("sum refunds of %s: %w", original, err)
+	}
+	if money.Amount > paid.Amount-refunded {
+		return ErrRefundTooBig
+	}
+	return nil
+}
+
+// describeHold is what a statement calls the money that moved.
+func describeHold(what string, refundOf *uuid.UUID) string {
+	if refundOf == nil {
+		return what
+	}
+	return "refund of " + refundOf.String() + strings.TrimPrefix(strings.TrimSuffix(what, " captured"), "hold")
 }
 
 func sameHold(h Hold, w Account, m Money, ttlSeconds int64) (Hold, error) {

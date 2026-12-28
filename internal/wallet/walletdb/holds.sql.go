@@ -12,19 +12,20 @@ import (
 )
 
 const createHold = `-- name: CreateHold :one
-INSERT INTO holds (id, wallet_id, amount, currency, hold_tx_id, expires_at)
-VALUES ($1, $2, $3, $4, $5,
-    CASE WHEN $6::bigint > 0 THEN now() + make_interval(secs => $6::bigint) END)
-RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at
+INSERT INTO holds (id, wallet_id, amount, currency, hold_tx_id, refund_of, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+    CASE WHEN $7::bigint > 0 THEN now() + make_interval(secs => $7::bigint) END)
+RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at, refund_of
 `
 
 type CreateHoldParams struct {
-	ID         uuid.UUID `json:"id"`
-	WalletID   uuid.UUID `json:"wallet_id"`
-	Amount     int64     `json:"amount"`
-	Currency   string    `json:"currency"`
-	HoldTxID   uuid.UUID `json:"hold_tx_id"`
-	TtlSeconds int64     `json:"ttl_seconds"`
+	ID         uuid.UUID  `json:"id"`
+	WalletID   uuid.UUID  `json:"wallet_id"`
+	Amount     int64      `json:"amount"`
+	Currency   string     `json:"currency"`
+	HoldTxID   uuid.UUID  `json:"hold_tx_id"`
+	RefundOf   *uuid.UUID `json:"refund_of"`
+	TtlSeconds int64      `json:"ttl_seconds"`
 }
 
 func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, error) {
@@ -34,6 +35,7 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 		arg.Amount,
 		arg.Currency,
 		arg.HoldTxID,
+		arg.RefundOf,
 		arg.TtlSeconds,
 	)
 	var i Hold
@@ -49,12 +51,13 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (Hold, e
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.ExpiresAt,
+		&i.RefundOf,
 	)
 	return i, err
 }
 
 const getHoldByID = `-- name: GetHoldByID :one
-SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at FROM holds
+SELECT id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at, refund_of FROM holds
 WHERE id = $1
 `
 
@@ -73,6 +76,7 @@ func (q *Queries) GetHoldByID(ctx context.Context, id uuid.UUID) (Hold, error) {
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.ExpiresAt,
+		&i.RefundOf,
 	)
 	return i, err
 }
@@ -105,7 +109,7 @@ func (q *Queries) ListExpiredHolds(ctx context.Context, batchSize int32) ([]uuid
 }
 
 const lockHold = `-- name: LockHold :one
-SELECT holds.id, holds.wallet_id, holds.amount, holds.currency, holds.status, holds.hold_tx_id, holds.settled_to, holds.settle_tx_id, holds.created_at, holds.settled_at, holds.expires_at, coalesce(expires_at <= clock_timestamp(), false)::bool AS expired
+SELECT holds.id, holds.wallet_id, holds.amount, holds.currency, holds.status, holds.hold_tx_id, holds.settled_to, holds.settle_tx_id, holds.created_at, holds.settled_at, holds.expires_at, holds.refund_of, coalesce(expires_at <= clock_timestamp(), false)::bool AS expired
 FROM holds
 WHERE id = $1
 FOR UPDATE
@@ -131,6 +135,7 @@ func (q *Queries) LockHold(ctx context.Context, id uuid.UUID) (LockHoldRow, erro
 		&i.Hold.CreatedAt,
 		&i.Hold.SettledAt,
 		&i.Hold.ExpiresAt,
+		&i.Hold.RefundOf,
 		&i.Expired,
 	)
 	return i, err
@@ -140,7 +145,7 @@ const settleHold = `-- name: SettleHold :one
 UPDATE holds
 SET status = $1, settled_to = $2, settle_tx_id = $3, settled_at = now()
 WHERE id = $4
-RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at
+RETURNING id, wallet_id, amount, currency, status, hold_tx_id, settled_to, settle_tx_id, created_at, settled_at, expires_at, refund_of
 `
 
 type SettleHoldParams struct {
@@ -170,6 +175,19 @@ func (q *Queries) SettleHold(ctx context.Context, arg SettleHoldParams) (Hold, e
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.ExpiresAt,
+		&i.RefundOf,
 	)
 	return i, err
+}
+
+const sumRefundHolds = `-- name: SumRefundHolds :one
+SELECT coalesce(sum(amount), 0)::bigint AS total FROM holds
+WHERE refund_of = $1::uuid AND status <> 'released'
+`
+
+func (q *Queries) SumRefundHolds(ctx context.Context, id uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, sumRefundHolds, id)
+	var total int64
+	err := row.Scan(&total)
+	return total, err
 }

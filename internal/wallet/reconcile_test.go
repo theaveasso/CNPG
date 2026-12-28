@@ -58,6 +58,21 @@ func TestReconcileFindsTampering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bob, bobs := newTestWallet(t, NewService(store), 0)
+	paid := uuid.NewString()
+	if _, err := alice.PlaceHold(t.Context(), paid, dollars, usd(300), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.CaptureHold(t.Context(), paid, bobs); err != nil {
+		t.Fatal(err)
+	}
+	refund := uuid.NewString()
+	if _, err := bob.PlaceRefundHold(t.Context(), refund, bobs, usd(200), 0, paid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.CaptureHold(t.Context(), refund, dollars); err != nil {
+		t.Fatal(err)
+	}
 	system := func(name, currency string) string {
 		acc, err := store.GetSettlementAccount(t.Context(), name, currency)
 		if err != nil {
@@ -89,6 +104,10 @@ func TestReconcileFindsTampering(t *testing.T) {
 		{
 			"a hold that disappeared", `DELETE FROM holds WHERE id = $1`, []any{hold.ID},
 			[]string{"holds_account " + system(HoldsAccount, "USD") + " USD 0 700"},
+		},
+		{
+			"a refund bigger than the transfer", `UPDATE holds SET amount = 301 WHERE id = $1`, []any{refund},
+			[]string{"refunds_too_big " + paid + " USD 300 301"},
 		},
 		{
 			"a conversion at another price", `UPDATE fx_quotes SET buy_amount = buy_amount - 1, fee = fee + 1 WHERE transaction_id IS NOT NULL`, nil,

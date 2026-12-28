@@ -61,6 +61,9 @@ func TestRefund(t *testing.T) {
 			if r.Status != StatusCompleted || r.Amount != tt.gives || *r.RefundOf != paid.ID || r.ToWalletID != paid.FromWalletID {
 				t.Errorf("refund = %+v, want %d back to the sender", r, tt.gives)
 			}
+			if of := w.holds[r.ID.String()].refundOf; of != paid.ID.String() {
+				t.Errorf("the wallet was told it's a refund of %q, want %s", of, paid.ID)
+			}
 			if n := countEvents(t, svc.pool, transferevents.TransferRefunded, r.ID); n != 1 {
 				t.Errorf("%d refunded events, want 1", n)
 			}

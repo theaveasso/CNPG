@@ -296,8 +296,11 @@ curl -s $API/v1/webhooks/endpoints/$ENDPOINT/deliveries -H "Authorization: Beare
 | Event | Who gets it |
 |---|---|
 | `transfer.completed.v1`, `transfer.failed.v1` | the user who sent the money |
-| `wallet.transfer.received.v1` | the user who got it |
+| `transfer.review_required.v1` | the user whose transfer waits for a person. `completed` or `failed` follows |
+| `transfer.refunded.v1` | the user who gave the money back |
+| `wallet.transfer.received.v1` | the user who got it. For a refund, `refund_of` is the original transfer |
 | `wallet.deposit.completed.v1` | the owner of the wallet |
+| `wallet.conversion.completed.v1` | the user who converted |
 
 A receiver answers with any 2xx within the time limit. The same event can arrive twice, always with the same `Webhook-Id`, and events can arrive out of order. An answer of `410 Gone` turns the endpoint off at once.
 
@@ -382,6 +385,7 @@ The copies of the wallet pick one leader with a Postgres lock, and only the lead
 | `trial_balance`, `unbalanced_transaction` | debits and credits differ, in all or in one transaction |
 | `overdrawn_wallet` | a customer has less than nothing |
 | `holds_account` | it isn't the sum of the open holds |
+| `refunds_too_big` | more was refunded than was paid |
 | `fx_position`, `fx_fees` | they aren't what the used quotes say |
 | `settlement_missing` | we have a deposit the provider didn't report, for more than two days |
 | `settlement_extra` | the provider was paid, and we have no deposit |

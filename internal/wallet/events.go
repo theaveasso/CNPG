@@ -72,5 +72,6 @@ func enqueueTransfer(ctx context.Context, q *walletdb.Queries, h Hold) error {
 		From:          eventWallet(from),
 		To:            eventWallet(to),
 		Amount:        h.Amount,
+		RefundOf:      h.RefundOf,
 	})
 }

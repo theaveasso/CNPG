@@ -24,8 +24,26 @@ const (
 var EventTypes = []string{
 	transferevents.TransferCompleted,
 	transferevents.TransferFailed,
+	transferevents.TransferReviewRequired,
+	transferevents.TransferRefunded,
 	walletevents.DepositCompleted,
+	walletevents.ConversionCompleted,
 	TransferReceived,
+}
+
+// Subjects are the events noticeFor turns into webhooks, by stream.
+var Subjects = map[string][]string{
+	transferevents.Stream: {
+		transferevents.TransferCompleted,
+		transferevents.TransferFailed,
+		transferevents.TransferReviewRequired,
+		transferevents.TransferRefunded,
+	},
+	walletevents.Stream: {
+		walletevents.DepositCompleted,
+		walletevents.TransferCompleted,
+		walletevents.ConversionCompleted,
+	},
 }
 
 var errUndecodable = errors.New("undecodable event")
@@ -40,11 +58,12 @@ type Payload struct {
 
 // Received leaves out who sent the money: a receiver sees only the wallet it came from.
 type Received struct {
-	TransactionID uuid.UUID `json:"transaction_id"`
-	WalletID      uuid.UUID `json:"wallet_id"`
-	FromWalletID  uuid.UUID `json:"from_wallet_id"`
-	Amount        int64     `json:"amount"`
-	Currency      string    `json:"currency"`
+	TransactionID uuid.UUID  `json:"transaction_id"`
+	WalletID      uuid.UUID  `json:"wallet_id"`
+	FromWalletID  uuid.UUID  `json:"from_wallet_id"`
+	Amount        int64      `json:"amount"`
+	Currency      string     `json:"currency"`
+	RefundOf      *uuid.UUID `json:"refund_of,omitempty"`
 }
 
 type notice struct {
@@ -65,7 +84,8 @@ func noticeFor(data []byte) (notice, bool, error) {
 	n := notice{payload: Payload{ID: evt.ID, Type: evt.Type, CreatedAt: evt.OccurredAt, Data: evt.Data}}
 	var err error
 	switch evt.Type {
-	case transferevents.TransferCompleted, transferevents.TransferFailed:
+	case transferevents.TransferCompleted, transferevents.TransferFailed,
+		transferevents.TransferReviewRequired, transferevents.TransferRefunded:
 		var t transferevents.Transfer
 		err = json.Unmarshal(evt.Data, &t)
 		n.ownerID = t.OwnerID
@@ -73,6 +93,10 @@ func noticeFor(data []byte) (notice, bool, error) {
 		var d walletevents.Deposit
 		err = json.Unmarshal(evt.Data, &d)
 		n.ownerID = d.Wallet.OwnerID
+	case walletevents.ConversionCompleted:
+		var c walletevents.Conversion
+		err = json.Unmarshal(evt.Data, &c)
+		n.ownerID = c.From.OwnerID
 	case walletevents.TransferCompleted:
 		var t walletevents.Transfer
 		if err = json.Unmarshal(evt.Data, &t); err != nil {
@@ -85,6 +109,7 @@ func noticeFor(data []byte) (notice, bool, error) {
 			FromWalletID:  t.From.ID,
 			Amount:        t.Amount,
 			Currency:      t.To.Currency,
+			RefundOf:      t.RefundOf,
 		})
 	default:
 		return notice{}, false, nil

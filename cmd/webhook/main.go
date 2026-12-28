@@ -119,10 +119,7 @@ func run() error {
 		}
 	}
 	fanOut := webhook.NewFanOut(pool, worker.Wake, logger)
-	for stream, subjects := range map[string][]string{
-		transferevents.Stream: {transferevents.TransferCompleted, transferevents.TransferFailed},
-		walletevents.Stream:   {walletevents.DepositCompleted, walletevents.TransferCompleted},
-	} {
+	for stream, subjects := range webhook.Subjects {
 		cc, err := fanOut.Consume(ctx, js, stream, subjects...)
 		if err != nil {
 			return err

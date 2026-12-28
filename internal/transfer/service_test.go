@@ -34,9 +34,10 @@ type fault struct {
 }
 
 type fakeHold struct {
-	from   string
-	amount int64
-	status string
+	from     string
+	amount   int64
+	status   string
+	refundOf string
 }
 
 type fakeWallet struct {
@@ -95,7 +96,7 @@ func (w *fakeWallet) PlaceHold(_ context.Context, req *walletv1.PlaceHoldRequest
 			return grpcx.ToStatus(apperr.NewRule("insufficient_funds", "insufficient funds")).Err()
 		}
 		*balance -= amount
-		w.holds[req.GetHoldId()] = &fakeHold{from: req.GetWalletId(), amount: amount, status: "held"}
+		w.holds[req.GetHoldId()] = &fakeHold{from: req.GetWalletId(), amount: amount, status: "held", refundOf: req.GetRefundOfHoldId()}
 		return nil
 	})
 }

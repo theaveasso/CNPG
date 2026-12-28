@@ -2,6 +2,8 @@ package webhook
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +21,15 @@ func TestNoticeFor(t *testing.T) {
 		To:     walletevents.Wallet{ID: uuid.New(), OwnerID: bob, Currency: "USD"},
 		Amount: 1500,
 	}
+	refund := transfer
+	refund.RefundOf = &transfer.ID
+	refunded := moved
+	refunded.RefundOf = &transfer.ID
+	conversion := walletevents.Conversion{
+		From: walletevents.Wallet{ID: uuid.New(), OwnerID: alice, Currency: "USD"},
+		To:   walletevents.Wallet{ID: uuid.New(), OwnerID: alice, Currency: "KHR"},
+		Sold: 2000, Bought: 8_004_937,
+	}
 	deposit := walletevents.Deposit{Wallet: walletevents.Wallet{ID: uuid.New(), OwnerID: bob, Currency: "USD"}, Amount: 700}
 
 	tests := []struct {
@@ -34,6 +45,10 @@ func TestNoticeFor(t *testing.T) {
 		{"failed", transferevents.TransferFailed, transfer, alice, transferevents.TransferFailed, "insufficient_funds", bob.String()},
 		{"received", walletevents.TransferCompleted, moved, bob, TransferReceived, moved.From.ID.String(), alice.String()},
 		{"deposit", walletevents.DepositCompleted, deposit, bob, walletevents.DepositCompleted, `"amount":700`, alice.String()},
+		{"in review", transferevents.TransferReviewRequired, transfer, alice, transferevents.TransferReviewRequired, `"amount":1500`, bob.String()},
+		{"refunded", transferevents.TransferRefunded, refund, alice, transferevents.TransferRefunded, `"refund_of":"` + transfer.ID.String(), bob.String()},
+		{"got a refund", walletevents.TransferCompleted, refunded, bob, TransferReceived, `"refund_of":"` + transfer.ID.String(), alice.String()},
+		{"converted", walletevents.ConversionCompleted, conversion, alice, walletevents.ConversionCompleted, `"bought":8004937`, bob.String()},
 		{"not for endpoints", walletevents.WalletCreated, deposit.Wallet, uuid.Nil, "", "", ""},
 	}
 	for _, tt := range tests {
@@ -52,6 +67,9 @@ func TestNoticeFor(t *testing.T) {
 			data := string(n.payload.Data)
 			if !strings.Contains(data, tt.has) || strings.Contains(data, tt.hides) {
 				t.Errorf("data = %s, want %s in it and no %s", data, tt.has, tt.hides)
+			}
+			if !slices.Contains(slices.Concat(slices.Collect(maps.Values(Subjects))...), tt.kind) {
+				t.Errorf("nothing consumes %s", tt.kind)
 			}
 			if unknownEventType(tt.as) {
 				t.Errorf("no endpoint can ask for %s", tt.as)

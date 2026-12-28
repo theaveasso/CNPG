@@ -3,6 +3,7 @@ package wallet
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -245,5 +246,123 @@ func TestSettleHoldNotFound(t *testing.T) {
 	store := NewStore(newTestPool(t))
 	if _, err := store.ReleaseHold(holdContext(t), uuid.New()); !errors.Is(err, ErrHoldNotFound) {
 		t.Errorf("err = %v, want ErrHoldNotFound", err)
+	}
+}
+
+func TestRefundHold(t *testing.T) {
+	t.Parallel()
+	pool := newTestPool(t)
+	store := NewStore(pool)
+	ctx := holdContext(t)
+	alice, from := newHoldWallet(t, store, 1000)
+	bob, to := newHoldWallet(t, store, 5000)
+	carol, other := newHoldWallet(t, store, 5000)
+	paid, open := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{paid, open} {
+		if _, err := alice.PlaceHold(ctx, id, from.ID.String(), usd(300), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := alice.CaptureHold(ctx, paid, to.ID.String()); err != nil {
+		t.Fatal(err)
+	}
+	refund := func(svc *Service, w Account, id, of string, amount int64) error {
+		_, err := svc.PlaceRefundHold(ctx, id, w.ID.String(), usd(amount), 0, of)
+		return err
+	}
+
+	first := uuid.NewString()
+	steps := []struct {
+		name   string
+		svc    *Service
+		wallet Account
+		id     string
+		of     string
+		amount int64
+		want   error
+	}{
+		{"part", bob, to, first, paid, 100, nil},
+		{"retry", bob, to, first, paid, 100, nil},
+		{"too much", bob, to, uuid.NewString(), paid, 201, ErrRefundTooBig},
+		{"someone else's payment", carol, other, uuid.NewString(), paid, 100, ErrNotRefundable},
+		{"not paid yet", bob, to, uuid.NewString(), open, 100, ErrNotRefundable},
+		{"unknown", bob, to, uuid.NewString(), uuid.NewString(), 100, ErrNotRefundable},
+	}
+	for _, tt := range steps {
+		if err := refund(tt.svc, tt.wallet, tt.id, tt.of, tt.amount); !errors.Is(err, tt.want) {
+			t.Errorf("%s: err = %v, want %v", tt.name, err, tt.want)
+		}
+	}
+	if _, err := bob.ReleaseHold(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+
+	placed := 0
+	for _, err := range inParallel(10, func(int) error { return refund(bob, to, uuid.NewString(), paid, 100) }) {
+		switch {
+		case err == nil:
+			placed++
+		case !errors.Is(err, ErrRefundTooBig):
+			t.Errorf("err = %v, want ErrRefundTooBig", err)
+		}
+	}
+	if placed != 3 {
+		t.Errorf("%d refunds of 100 placed for a payment of 300, want 3", placed)
+	}
+	wantBalance(t, bob, to.ID.String(), 5000)
+	checkBooks(t, pool)
+}
+
+func TestRefundOnStatements(t *testing.T) {
+	t.Parallel()
+	pool := newTestPool(t)
+	store := NewStore(pool)
+	ctx := holdContext(t)
+	alice, from := newHoldWallet(t, store, 1000)
+	bob, to := newHoldWallet(t, store, 0)
+	paid, refund, returned := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	if _, err := alice.PlaceHold(ctx, paid, from.ID.String(), usd(300), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.CaptureHold(ctx, paid, to.ID.String()); err != nil {
+		t.Fatal(err)
+	}
+	for id, amount := range map[string]int64{refund: 120, returned: 30} {
+		if _, err := bob.PlaceRefundHold(ctx, id, to.ID.String(), usd(amount), 0, paid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := bob.CaptureHold(ctx, refund, from.ID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.ReleaseHold(ctx, returned); err != nil {
+		t.Fatal(err)
+	}
+
+	of := "refund of " + paid
+	today := time.Now().UTC().Format(time.DateOnly)
+	for _, tt := range []struct {
+		svc    *Service
+		wallet Account
+		want   map[int64]string
+	}{
+		{bob, to, map[int64]string{300: "hold captured", -120: of, -30: of, 30: of + " released"}},
+		{alice, from, map[int64]string{1000: "deposit", -300: "hold", 120: of}},
+	} {
+		lines := readStatement(t, tt.svc, tt.wallet.ID.String(), today, today)
+		got := map[int64]string{}
+		for _, l := range lines[1 : len(lines)-1] {
+			got[l.Amount] = l.Description
+		}
+		if !maps.Equal(got, tt.want) {
+			t.Errorf("statement has %v, want %v", got, tt.want)
+		}
+	}
+
+	var refundOf string
+	err := pool.QueryRow(ctx, `SELECT payload->'data'->>'refund_of' FROM outbox
+		WHERE subject = $1 AND payload->'data'->'from'->>'id' = $2`, walletevents.TransferCompleted, to.ID).Scan(&refundOf)
+	if err != nil || refundOf != paid {
+		t.Errorf("the event is a refund of %q, %v; want %s", refundOf, err, paid)
 	}
 }

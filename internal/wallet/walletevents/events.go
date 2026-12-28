@@ -37,8 +37,9 @@ type Conversion struct {
 }
 
 type Transfer struct {
-	TransactionID uuid.UUID `json:"transaction_id"`
-	From          Wallet    `json:"from"`
-	To            Wallet    `json:"to"`
-	Amount        int64     `json:"amount"`
+	TransactionID uuid.UUID  `json:"transaction_id"`
+	From          Wallet     `json:"from"`
+	To            Wallet     `json:"to"`
+	Amount        int64      `json:"amount"`
+	RefundOf      *uuid.UUID `json:"refund_of,omitempty"` // the transfer this gives money back from
 }

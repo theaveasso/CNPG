@@ -238,6 +238,7 @@ type Hold struct {
 	CreatedAt  time.Time          `json:"created_at"`
 	SettledAt  pgtype.Timestamptz `json:"settled_at"`
 	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	RefundOf   *uuid.UUID         `json:"refund_of"`
 }
 
 // Append-only. Groups entries that must balance to zero per currency.
