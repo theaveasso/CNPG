@@ -10,14 +10,19 @@ import (
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 )
 
-func enqueueCompleted(ctx context.Context, q *transferdb.Queries, t Transfer) error {
-	e, err := events.New(transferevents.TransferCompleted, t.ID, transferevents.Transfer{
+func enqueueFinished(ctx context.Context, q *transferdb.Queries, t Transfer) error {
+	kind := transferevents.TransferCompleted
+	if t.Status == StatusFailed {
+		kind = transferevents.TransferFailed
+	}
+	e, err := events.New(kind, t.ID, transferevents.Transfer{
 		ID:           t.ID,
 		OwnerID:      t.OwnerID,
 		FromWalletID: t.FromWalletID,
 		ToWalletID:   t.ToWalletID,
 		Amount:       t.Amount,
 		Currency:     t.Currency,
+		FailureCode:  t.FailureCode,
 	})
 	if err != nil {
 		return err

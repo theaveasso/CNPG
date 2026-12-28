@@ -1,35 +1,25 @@
 BEGIN;
 
--- The address book, filled from auth and wallet events.
-CREATE TABLE users (
-    id uuid PRIMARY KEY,
-    email text NOT NULL
-);
-
-CREATE TABLE wallets (
-    id uuid PRIMARY KEY,
-    owner_id uuid NOT NULL
-);
-
-CREATE TYPE email_status AS ENUM ('pending', 'sent', 'failed');
-
-CREATE TABLE emails (
-    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    event_id uuid NOT NULL,
+-- One row per event we emailed someone about, so a repeated event is skipped.
+CREATE TABLE notifications (
+    event_id uuid PRIMARY KEY,
     user_id uuid NOT NULL,
     recipient text NOT NULL,
     subject text NOT NULL,
-    body text NOT NULL,
-    status email_status NOT NULL DEFAULT 'pending',
-    attempts integer NOT NULL DEFAULT 0,
-    next_attempt_at timestamptz NOT NULL DEFAULT now(),
-    last_error text NOT NULL DEFAULT '',
-    created_at timestamptz NOT NULL DEFAULT now(),
-    sent_at timestamptz,
-    UNIQUE (event_id, user_id),
-    CHECK ((status = 'sent') = (sent_at IS NOT NULL))
+    sent_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX emails_pending_idx ON emails (next_attempt_at) WHERE status = 'pending';
+-- Messages we gave up on, until someone replays them.
+CREATE TABLE dead_letters (
+    stream text NOT NULL,
+    seq bigint NOT NULL,
+    subject text NOT NULL,
+    payload bytea NOT NULL,
+    error text NOT NULL,
+    deliveries integer NOT NULL,
+    failed_at timestamptz NOT NULL DEFAULT now(),
+    replayed_at timestamptz,
+    PRIMARY KEY (stream, seq)
+);
 
 COMMIT;

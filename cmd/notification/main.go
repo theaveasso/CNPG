@@ -2,17 +2,16 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/theaveasso/cnpg/internal/auth/authevents"
 	"github.com/theaveasso/cnpg/internal/notification"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
@@ -26,13 +25,15 @@ import (
 var version = "dev"
 
 func main() {
-	if err := run(); err != nil {
+	replay := flag.Bool("replay-dead-letters", false, "send the dead letters again, and exit")
+	flag.Parse()
+	if err := run(*replay); err != nil {
 		fmt.Fprintln(os.Stderr, "notification:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(replay bool) error {
 	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -56,11 +57,20 @@ func run() error {
 	}
 	defer pool.Close()
 
-	mailer, err := notification.NewSMTP(cfg.SMTPAddr, cfg.SMTPFrom, cfg.SMTPUsername, cfg.SMTPPassword)
-	if err != nil {
-		return err
+	notifier := notification.NewNotifier(
+		notification.NewStore(pool),
+		notification.AuthUsers{BaseURL: cfg.AuthURL, Client: &http.Client{Timeout: 5 * time.Second}},
+		notification.SMTP{Addr: cfg.SMTPAddr, From: "no-reply@cnpg.example"},
+		logger,
+	)
+	if replay {
+		n, err := notifier.Replay(ctx)
+		if err != nil {
+			return fmt.Errorf("replay dead letters: %w", err)
+		}
+		logger.Info("dead letters replayed", "sent", n)
+		return nil
 	}
-	svc := notification.NewService(pool, mailer)
 
 	nc, err := natsx.Connect(cfg.NatsUrl, "notification", logger)
 	if err != nil {
@@ -72,25 +82,16 @@ func run() error {
 		return fmt.Errorf("jetstream: %w", err)
 	}
 
-	var work sync.WaitGroup
-	defer work.Wait()
-	defer stop()
-	work.Go(func() { svc.SendEmails(ctx) })
-
-	for _, stream := range []jetstream.StreamConfig{
-		authevents.StreamConfig(),
-		walletevents.StreamConfig(),
-		transferevents.StreamConfig(),
+	for stream, subject := range map[string]string{
+		transferevents.Stream: "transfer.>",
+		walletevents.Stream:   walletevents.TransferCompleted,
 	} {
-		if err := natsx.EnsureStream(ctx, js, stream); err != nil {
-			return err
-		}
-		cc, err := svc.Consume(ctx, js, stream.Name)
+		cc, err := notifier.Consume(ctx, js, stream, subject)
 		if err != nil {
 			return err
 		}
 		defer func() {
-			cc.Stop()
+			cc.Drain()
 			<-cc.Closed()
 		}()
 	}

@@ -1,30 +1,61 @@
 package notification
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
 
-type message struct {
-	subject string
-	body    string
+	"github.com/google/uuid"
+	"github.com/theaveasso/cnpg/internal/platform/events"
+	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
+)
+
+type Message struct {
+	EventID uuid.UUID
+	UserID  uuid.UUID
+	To      string
+	Subject string
+	Body    string
+}
+type PermanentError struct {
+	Err error
 }
 
-func depositMessage(amount int64, currency string) message {
-	m := money(amount, currency)
-	return message{"You added " + m, "You added " + m + " to your wallet."}
+func (e *PermanentError) Error() string { return e.Err.Error() }
+func (e *PermanentError) Unwrap() error { return e.Err }
+func Permanent(err error) error {
+	return &PermanentError{Err: err}
 }
-
-func sentMessage(amount int64, currency string) message {
-	m := money(amount, currency)
-	return message{"You sent " + m, "Your transfer of " + m + " is complete."}
-}
-
-func receivedMessage(amount int64, currency string) message {
-	m := money(amount, currency)
-	return message{"You received " + m, m + " has arrived in your wallet."}
-}
-
-func money(amount int64, currency string) string {
-	if currency == "USD" {
-		return fmt.Sprintf("$%d.%02d", amount/100, amount%100)
+func compose(evt events.Event) (Message, bool, error) {
+	m := Message{EventID: evt.ID}
+	switch evt.Type {
+	case transferevents.TransferCompleted, transferevents.TransferFailed:
+		var t transferevents.Transfer
+		if err := json.Unmarshal(evt.Data, &t); err != nil {
+			return m, false, Permanent(fmt.Errorf("decode %s: %w", evt.Type, err))
+		}
+		m.UserID = t.OwnerID
+		if evt.Type == transferevents.TransferCompleted {
+			m.Subject = "You sent " + money(t.Amount, t.Currency)
+			m.Body = "Your transfer went through. Transfer ID: " + t.ID.String()
+		} else {
+			m.Subject = "Your transfer of " + money(t.Amount, t.Currency) + " didn't go through"
+			m.Body = "Reason: " + strings.ReplaceAll(t.FailureCode, "_", " ") + ". Your money is still in your wallet."
+		}
+	case walletevents.TransferCompleted:
+		var t walletevents.Transfer
+		if err := json.Unmarshal(evt.Data, &t); err != nil {
+			return m, false, Permanent(fmt.Errorf("decode %s: %w", evt.Type, err))
+		}
+		m.UserID = t.To.OwnerID
+		m.Subject = "You received " + money(t.Amount, t.To.Currency)
+		m.Body = "It's in your wallet, ready to spend."
+	default:
+		return m, false, nil
 	}
+	return m, true, nil
+}
+func money(amount int64, currency string) string {
 	return fmt.Sprintf("%d.%02d %s", amount/100, amount%100, currency)
 }

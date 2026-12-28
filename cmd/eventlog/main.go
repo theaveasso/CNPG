@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/theaveasso/cnpg/internal/auth/authevents"
 	"github.com/theaveasso/cnpg/internal/platform/events"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
@@ -41,7 +40,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	for _, stream := range []string{authevents.Stream, walletevents.Stream, transferevents.Stream} {
+	for _, stream := range []string{walletevents.Stream, transferevents.Stream} {
 		cc, err := follow(ctx, js, stream, logger)
 		if err != nil {
 			return fmt.Errorf("%s events: %w", stream, err)

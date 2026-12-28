@@ -28,12 +28,12 @@ func getTransfer(t *testing.T, svc *Service, owner uuid.UUID) Transfer {
 	return tr
 }
 
-func countEvents(t *testing.T, pool *pgxpool.Pool, id uuid.UUID) int {
+func countEvents(t *testing.T, pool *pgxpool.Pool, subject string, id uuid.UUID) int {
 	t.Helper()
 	var n int
 	err := pool.QueryRow(t.Context(),
 		`SELECT count(*) FROM outbox WHERE subject = $1 AND payload->>'aggregate_id' = $2`,
-		transferevents.TransferCompleted, id.String()).Scan(&n)
+		subject, id.String()).Scan(&n)
 	if err != nil {
 		t.Fatalf("count events: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestRecover(t *testing.T) {
 				t.Errorf("status = %s, want %s", tr.Status, tt.status)
 			}
 			w.want(t, tt.alice, tt.bob)
-			if n := countEvents(t, pool, tr.ID); n != tt.events {
+			if n := countEvents(t, pool, transferevents.TransferCompleted, tr.ID); n != tt.events {
 				t.Errorf("%d completed events, want %d", n, tt.events)
 			}
 		})

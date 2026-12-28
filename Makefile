@@ -47,11 +47,12 @@ test: export WALLET_TEST_DATABASE_URL = $(TEST_DB)/wallet_test?sslmode=disable
 test: export AUTH_TEST_DATABASE_URL = $(TEST_DB)/auth_test?sslmode=disable
 test: export TRANSFER_TEST_DATABASE_URL = $(TEST_DB)/transfer_test?sslmode=disable
 test: export NOTIFICATION_TEST_DATABASE_URL = $(TEST_DB)/notification_test?sslmode=disable
+test: export NOTIFICATION_TEST_NATS_URL = nats://localhost:4222
 test: export GATEWAY_TEST_REDIS_URL = redis://localhost:6379
 test:
 	go test -count=1 ./...
 
-.PHONY: run-gateway run-wallet run-auth run-transfer run-notification keys run-eventlog
+.PHONY: run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
 
 -include .env
 export
@@ -67,6 +68,12 @@ run-transfer:
 
 run-notification:
 	go run ./cmd/notification
+
+dead-letters:
+	@docker compose exec -T postgres psql -U cnpg -d notification -c "SELECT stream, seq, deliveries, left(error, 70) AS error FROM dead_letters WHERE replayed_at IS NULL"
+
+replay-dead-letters:
+	go run ./cmd/notification -replay-dead-letters
 
 run-eventlog:
 	go run ./cmd/eventlog

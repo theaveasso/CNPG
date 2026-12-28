@@ -18,9 +18,7 @@ type Config struct {
 	DBMaxConns      int
 	NatsUrl         string
 	SMTPAddr        string
-	SMTPFrom        string
-	SMTPUsername    string
-	SMTPPassword    string
+	AuthURL         string
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -33,9 +31,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		NatsUrl:         env.Required("NOTIFICATION_NATS_URL"),
 		SMTPAddr:        env.Required("NOTIFICATION_SMTP_ADDR"),
-		SMTPFrom:        env.Required("NOTIFICATION_SMTP_FROM"),
-		SMTPUsername:    env.String("NOTIFICATION_SMTP_USERNAME", ""),
-		SMTPPassword:    env.String("NOTIFICATION_SMTP_PASSWORD", ""),
+		AuthURL:         env.Required("NOTIFICATION_AUTH_URL"),
 	}
 
 	format := "text"

@@ -17,6 +17,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -176,6 +177,17 @@ func TestCreate(t *testing.T) {
 					t.Errorf("transfer is %s (%q), want %s (%q)", tr.Status, tr.FailureCode, tt.status, tt.reason)
 				}
 				w.want(t, tt.alice, tt.bob)
+
+				completed, failed := 1, 0
+				if tt.status == StatusFailed {
+					completed, failed = 0, 1
+				}
+				if n := countEvents(t, pool, transferevents.TransferCompleted, tr.ID); n != completed {
+					t.Errorf("%d completed events, want %d", n, completed)
+				}
+				if n := countEvents(t, pool, transferevents.TransferFailed, tr.ID); n != failed {
+					t.Errorf("%d failed events, want %d", n, failed)
+				}
 			}
 		})
 	}

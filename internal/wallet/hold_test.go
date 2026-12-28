@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/wallet/walletdb"
+	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 )
 
 func newHoldWallet(t *testing.T, store *Store, balance int64) (*Service, Account) {
@@ -188,6 +189,14 @@ func TestSettleHold(t *testing.T) {
 			}
 			wantBalance(t, alice, from.ID.String(), tt.wantAlice)
 			wantBalance(t, bob, to.ID.String(), tt.wantBob)
+
+			events := 0
+			if tt.capture {
+				events = 1
+			}
+			if n := countEvents(t, store.pool, walletevents.TransferCompleted, from.ID.String()); n != events {
+				t.Errorf("%d transfer events, want %d", n, events)
+			}
 		})
 	}
 }

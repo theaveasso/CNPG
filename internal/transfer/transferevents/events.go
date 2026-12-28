@@ -11,6 +11,7 @@ const (
 	Stream = "TRANSFER"
 
 	TransferCompleted = "transfer.completed.v1"
+	TransferFailed    = "transfer.failed.v1"
 )
 
 type Transfer struct {
@@ -20,6 +21,7 @@ type Transfer struct {
 	ToWalletID   uuid.UUID `json:"to_wallet_id"`
 	Amount       int64     `json:"amount"`
 	Currency     string    `json:"currency"`
+	FailureCode  string    `json:"failure_code,omitempty"`
 }
 
 func StreamConfig() jetstream.StreamConfig {

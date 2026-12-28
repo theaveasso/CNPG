@@ -41,3 +41,20 @@ func eventDeposit(t Transaction, acc Account, amount Money) walletevents.Deposit
 		Amount:        amount.Amount,
 	}
 }
+
+func enqueueTransfer(ctx context.Context, q *walletdb.Queries, h Hold) error {
+	from, err := q.GetAccount(ctx, h.WalletID)
+	if err != nil {
+		return fmt.Errorf("get wallet %s: %w", h.WalletID, err)
+	}
+	to, err := q.GetAccount(ctx, *h.SettledTo)
+	if err != nil {
+		return fmt.Errorf("get wallet %s: %w", *h.SettledTo, err)
+	}
+	return enqueue(ctx, q, walletevents.TransferCompleted, from.ID, walletevents.Transfer{
+		TransactionID: *h.SettleTxID,
+		From:          eventWallet(from),
+		To:            eventWallet(to),
+		Amount:        h.Amount,
+	})
+}

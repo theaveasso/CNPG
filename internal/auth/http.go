@@ -24,6 +24,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
 	mux.Handle("POST /v1/auth/refresh", httpx.HandlerFunc(h.refresh))
 	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
+	mux.Handle("GET /internal/users/{id}", httpx.HandlerFunc(h.user))
 }
 
 type (
@@ -109,6 +110,19 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	u, err := h.svc.User(r.Context(), userID)
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, toUserResponse(u))
+	return nil
+}
+
+func (h *Handler) user(w http.ResponseWriter, r *http.Request) error {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return ErrUserNotFound
+	}
+	u, err := h.svc.User(r.Context(), id)
 	if err != nil {
 		return err
 	}

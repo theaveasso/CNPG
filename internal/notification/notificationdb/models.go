@@ -5,78 +5,27 @@
 package notificationdb
 
 import (
-	"database/sql/driver"
-	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type EmailStatus string
-
-const (
-	EmailStatusPending EmailStatus = "pending"
-	EmailStatusSent    EmailStatus = "sent"
-	EmailStatusFailed  EmailStatus = "failed"
-)
-
-func (e *EmailStatus) Scan(src interface{}) error {
-	switch s := src.(type) {
-	case []byte:
-		*e = EmailStatus(s)
-	case string:
-		*e = EmailStatus(s)
-	default:
-		return fmt.Errorf("unsupported scan type for EmailStatus: %T", src)
-	}
-	return nil
+type DeadLetter struct {
+	Stream     string
+	Seq        int64
+	Subject    string
+	Payload    []byte
+	Error      string
+	Deliveries int32
+	FailedAt   time.Time
+	ReplayedAt pgtype.Timestamptz
 }
 
-type NullEmailStatus struct {
-	EmailStatus EmailStatus
-	Valid       bool // Valid is true if EmailStatus is not NULL
-}
-
-// Scan implements the Scanner interface.
-func (ns *NullEmailStatus) Scan(value interface{}) error {
-	if value == nil {
-		ns.EmailStatus, ns.Valid = "", false
-		return nil
-	}
-	ns.Valid = true
-	return ns.EmailStatus.Scan(value)
-}
-
-// Value implements the driver Valuer interface.
-func (ns NullEmailStatus) Value() (driver.Value, error) {
-	if !ns.Valid {
-		return nil, nil
-	}
-	return string(ns.EmailStatus), nil
-}
-
-type Email struct {
-	ID            int64
-	EventID       uuid.UUID
-	UserID        uuid.UUID
-	Recipient     string
-	Subject       string
-	Body          string
-	Status        EmailStatus
-	Attempts      int32
-	NextAttemptAt time.Time
-	LastError     string
-	CreatedAt     time.Time
-	SentAt        pgtype.Timestamptz
-}
-
-type User struct {
-	ID    uuid.UUID
-	Email string
-}
-
-type Wallet struct {
-	ID      uuid.UUID
-	OwnerID uuid.UUID
+type Notification struct {
+	EventID   uuid.UUID
+	UserID    uuid.UUID
+	Recipient string
+	Subject   string
+	SentAt    time.Time
 }

@@ -11,15 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type Outbox struct {
-	Seq         int64
-	EventID     uuid.UUID
-	Subject     string
-	Payload     []byte
-	CreatedAt   time.Time
-	PublishedAt pgtype.Timestamptz
-}
-
 type RefreshToken struct {
 	ID        uuid.UUID
 	UserID    uuid.UUID

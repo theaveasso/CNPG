@@ -1,90 +1,72 @@
 package notification
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"net"
+	"net/smtp"
+	"net/textproto"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/theaveasso/cnpg/internal/notification/notificationdb"
 )
 
-const (
-	pollInterval = time.Second
-	sendTimeout  = 10 * time.Second
-	saveTimeout  = 5 * time.Second
-	maxAttempts  = 50
-)
-
-var ErrRejected = errors.New("mail server rejected the email")
-
-type Mailer interface {
-	Send(ctx context.Context, e Email) error
+type Sender interface {
+	Send(ctx context.Context, m Message) error
+}
+type SMTP struct {
+	Addr string
+	From string
 }
 
-type Email struct {
-	ID      string
-	To      string
-	Subject string
-	Body    string
-}
-
-func (s *Service) SendEmails(ctx context.Context) {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-
-	for {
-		found, err := s.sendNext(ctx)
-		if err != nil && ctx.Err() == nil {
-			slog.WarnContext(ctx, "send emails", "err", err)
-		}
-		if found && err == nil {
-			continue
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+func (s SMTP) Send(ctx context.Context, m Message) error {
+	err := s.send(ctx, m)
+	var reply *textproto.Error
+	if errors.As(err, &reply) && reply.Code >= 500 {
+		return Permanent(err)
 	}
+	return err
 }
 
-func (s *Service) sendNext(ctx context.Context) (found bool, err error) {
-	row, err := s.q.ClaimEmail(ctx)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+func (s SMTP) send(ctx context.Context, m Message) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", s.Addr)
 	if err != nil {
-		return false, fmt.Errorf("claim email: %w", err)
+		return fmt.Errorf("smtp: %w", err)
 	}
-
-	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
-	sendErr := s.mailer.Send(sendCtx, Email{
-		ID:      fmt.Sprintf("%s.%s", row.EventID, row.UserID),
-		To:      row.Recipient,
-		Subject: row.Subject,
-		Body:    row.Body,
-	})
-	cancel()
-
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
-	defer cancel()
-	if sendErr == nil {
-		if err := s.q.MarkSent(saveCtx, row.ID); err != nil {
-			return true, fmt.Errorf("mark email %d sent: %w", row.ID, err)
-		}
-		return true, nil
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
 	}
-
-	status := notificationdb.EmailStatusPending
-	if errors.Is(sendErr, ErrRejected) || row.Attempts >= maxAttempts {
-		status = notificationdb.EmailStatusFailed
+	host, _, _ := net.SplitHostPort(s.Addr)
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("smtp: %w", err)
 	}
-	slog.WarnContext(ctx, "email not sent", "id", row.ID, "attempt", row.Attempts, "status", status, "err", sendErr)
-	if err := s.q.MarkError(saveCtx, notificationdb.MarkErrorParams{ID: row.ID, Status: status, LastError: sendErr.Error()}); err != nil {
-		return true, fmt.Errorf("save error of email %d: %w", row.ID, err)
+	if err := c.Mail(s.From); err != nil {
+		return err
 	}
-	return true, nil
+	if err := c.Rcpt(m.To); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(format(s.From, m)); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	c.Quit()
+	return nil
+}
+func format(from string, m Message) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "From: CNPG <%s>\r\nTo: %s\r\nSubject: %s\r\n", from, m.To, m.Subject)
+	fmt.Fprintf(&b, "Message-ID: <%s@cnpg.example>\r\n", m.EventID)
+	fmt.Fprintf(&b, "Date: %s\r\n", time.Now().Format(time.RFC1123Z))
+	fmt.Fprintf(&b, "Content-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n", m.Body)
+	return b.Bytes()
 }

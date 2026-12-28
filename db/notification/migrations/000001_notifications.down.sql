@@ -1,8 +1,6 @@
 BEGIN;
 
-DROP TABLE IF EXISTS emails;
-DROP TYPE IF EXISTS email_status;
-DROP TABLE IF EXISTS wallets;
-DROP TABLE IF EXISTS users;
+DROP TABLE IF EXISTS dead_letters;
+DROP TABLE IF EXISTS notifications;
 
 COMMIT;

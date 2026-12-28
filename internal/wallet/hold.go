@@ -164,7 +164,10 @@ func (s *Store) settleHold(ctx context.Context, id uuid.UUID, status HoldStatus,
 		if err != nil {
 			return fmt.Errorf("settle hold %s: %w", id, err)
 		}
-		return err
+		if status != HoldStatusCaptured {
+			return nil
+		}
+		return enqueueTransfer(ctx, q, settled)
 	})
 	if err != nil {
 		return Hold{}, fmt.Errorf("settleHold %w", err)

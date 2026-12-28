@@ -40,10 +40,10 @@ func (s *Service) move(ctx context.Context, t Transfer, next Status, reason stri
 		q := s.q.WithTx(tx)
 		var err error
 		moved, err = q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})
-		if err != nil || next != StatusCompleted {
+		if err != nil || !finished(moved) {
 			return err
 		}
-		return enqueueCompleted(ctx, q, moved)
+		return enqueueFinished(ctx, q, moved)
 	})
 	return moved, err
 }

@@ -7,19 +7,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/theaveasso/cnpg/internal/auth"
-	"github.com/theaveasso/cnpg/internal/auth/authevents"
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/config"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
-	"github.com/theaveasso/cnpg/internal/platform/natsx"
-	"github.com/theaveasso/cnpg/internal/platform/outbox"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
@@ -46,21 +41,6 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
-
-	nc, err := natsx.Connect(cfg.NatsURL, "auth", logger)
-	if err != nil {
-		logger.Error("connect to nats", "err", err)
-		os.Exit(1)
-	}
-	js, err := jetstream.New(nc)
-	if err != nil {
-		logger.Error("jetstream", "err", err)
-		os.Exit(1)
-	}
-	if err := natsx.EnsureStream(context.Background(), js, authevents.StreamConfig()); err != nil {
-		logger.Error("create event stream", "err", err)
-		os.Exit(1)
-	}
 
 	key, err := authn.LoadPrivateKey(cfg.PrivateKeyFile)
 	if err != nil {
@@ -106,16 +86,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	relayCtx, stopRelay := context.WithCancel(context.Background())
-	var relay sync.WaitGroup
-	relay.Go(func() { outbox.NewRelay(pool, js, logger).Run(relayCtx) })
-
 	logger.Info("auth service listening", "addr", srv.Addr)
 	err = httpx.Serve(ctx, srv, cfg.ShutdownTimeout)
 
-	stopRelay()
-	relay.Wait()
-	nc.Close()
 	pool.Close()
 	if err != nil {
 		logger.Error("server failed", "err", err)
