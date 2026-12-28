@@ -44,6 +44,15 @@ var checks = []string{
 	`SELECT 'unbalanced_transaction', transaction_id::text, currency, 0::bigint, ` + signed + `::bigint
 	FROM entries GROUP BY transaction_id, currency HAVING ` + signed + ` <> 0`,
 
+	`SELECT 'stored_balance', s.account_id::text, a.currency, coalesce(e.balance, 0)::bigint, s.balance
+	FROM balance_snapshots s
+	JOIN accounts a ON a.id = s.account_id
+	LEFT JOIN LATERAL (
+		SELECT sum(CASE WHEN direction = a.normal_balance THEN amount ELSE -amount END) AS balance
+		FROM entries WHERE account_id = s.account_id AND id <= s.last_entry_id
+	) AS e ON true
+	WHERE s.balance <> coalesce(e.balance, 0)`,
+
 	`SELECT 'overdrawn_wallet', b.account_id::text, b.currency, 0::bigint, b.balance
 	FROM account_balances b JOIN accounts a ON a.id = b.account_id
 	WHERE a.kind = 'wallet' AND b.balance < 0`,
@@ -91,7 +100,7 @@ func (s *Store) inSnapshot(ctx context.Context, fn func(tx pgx.Tx) error) error 
 	if s.tx != nil {
 		return fn(s.tx)
 	}
-	return pgx.BeginTxFunc(ctx, s.pool, snapshot, fn)
+	return pgx.BeginTxFunc(ctx, s.reports, snapshot, fn)
 }
 
 // Reconcile runs every check. It changes nothing: a person decides how to put things right.

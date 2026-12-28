@@ -19,6 +19,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
@@ -101,6 +102,13 @@ func run() error {
 		return err
 	}
 	defer pgpool.Close()
+	postgres.RegisterMetrics("main", pgpool)
+	reports, err := postgres.NewPool(ctx, cfg.DBUrl, int32(cfg.DBReportConns))
+	if err != nil {
+		return err
+	}
+	defer reports.Close()
+	postgres.RegisterMetrics("reports", reports)
 	outbox.RegisterMetrics(pgpool)
 	wallet.RegisterMetrics(pgpool)
 
@@ -149,7 +157,7 @@ func run() error {
 		walletv1.WalletService_DescribeWallet_FullMethodName,
 	)
 
-	walletStore := wallet.NewStore(pgpool)
+	walletStore := wallet.NewStore(pgpool).ReportsOn(reports)
 	providers, err := fxProviders(cfg)
 	if err != nil {
 		return err
@@ -184,7 +192,7 @@ func run() error {
 
 	// Every copy of the service waits to lead, and only the leader runs the jobs. They stop
 	// as soon as we are asked to, so another copy can take over.
-	runner := jobs.NewRunner(pgpool, logger, walletJobs(pgpool, cfg.Jobs)...)
+	runner := jobs.NewRunner(pgpool, logger, walletJobs(pgpool, walletStore, cfg.Jobs)...)
 	runner.RegisterMetrics()
 	jobsCtx, stopJobs := context.WithCancel(ctx)
 	work.Go(func() { jobs.NewElector(pgpool, "wallet", logger).Run(jobsCtx, runner.Run) })
@@ -221,7 +229,7 @@ func run() error {
 	})
 	g.Go(func() error {
 		logger.Info("wallet http listening", "addr", cfg.InternalAddr, "metrics", cfg.HTTPAddr)
-		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(mux, logger), logger), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, debug.Mount(httpx.Standard(mux, logger)), logger), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		logger.Info("wallet grpc listening", "addr", cfg.GRPCAddr)

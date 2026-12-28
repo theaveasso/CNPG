@@ -68,6 +68,39 @@
      "fieldConfig": {"defaults": {"unit": "s", "thresholds": {"mode": "absolute",
       "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1209600}]}}},
      "targets": [{"legendFormat": "{{service}}", "expr":
-      "min by (service) (tls_certificate_expiry_timestamp_seconds) - time()", "instant": true}]}
+      "min by (service) (tls_certificate_expiry_timestamp_seconds) - time()", "instant": true}]},
+    {"title": "Transfer duration", "type": "timeseries",
+     "gridPos": {"x": 0, "y": 41, "w": 8, "h": 8}, "fieldConfig": {"defaults": {"unit": "s"}},
+     "targets": [
+      {"refId": "A", "legendFormat": "p50", "expr":
+       "histogram_quantile(0.5, sum by (le) (rate(transfer_duration_seconds_bucket[5m])))"},
+      {"refId": "B", "legendFormat": "p99", "expr":
+       "histogram_quantile(0.99, sum by (le) (rate(transfer_duration_seconds_bucket[5m])))"}]},
+    {"title": "Longest wait for a transfer's next step", "type": "timeseries",
+     "gridPos": {"x": 8, "y": 41, "w": 8, "h": 8},
+     "fieldConfig": {"defaults": {"unit": "s", "custom": {"thresholdsStyle": {"mode": "line"}}, "thresholds": {"mode": "absolute",
+      "steps": [{"color": "green", "value": null}, {"color": "red", "value": 120}]}}},
+     "targets": [{"legendFormat": "oldest", "expr": "max(transfer_oldest_step_seconds)"}]},
+    {"title": "Transfers not finished", "type": "timeseries",
+     "gridPos": {"x": 16, "y": 41, "w": 8, "h": 8},
+     "targets": [
+      {"refId": "A", "legendFormat": "between two steps", "expr": "max(transfers_unfinished)"},
+      {"refId": "B", "legendFormat": "waiting for a review", "expr": "max(transfers_in_review)"}]},
+    {"title": "Database connections in use", "type": "timeseries",
+     "gridPos": {"x": 0, "y": 49, "w": 8, "h": 8},
+     "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
+     "targets": [{"legendFormat": "{{service}} {{pool}}", "expr":
+      "sum by (service, pool) (db_pool_acquired_conns) / sum by (service, pool) (db_pool_max_conns)"}]},
+    {"title": "Average wait for a database connection", "type": "timeseries",
+     "gridPos": {"x": 8, "y": 49, "w": 8, "h": 8}, "fieldConfig": {"defaults": {"unit": "s"}},
+     "targets": [{"legendFormat": "{{service}} {{pool}}", "expr":
+      "sum by (service, pool) (rate(db_pool_wait_seconds_total[1m])) / sum by (service, pool) (rate(db_pool_acquires_total[1m]))"}]},
+    {"title": "Queues", "type": "timeseries",
+     "gridPos": {"x": 16, "y": 49, "w": 8, "h": 8},
+     "targets": [
+      {"refId": "A", "legendFormat": "{{service}} outbox", "expr": "max by (service) (outbox_pending_events)"},
+      {"refId": "B", "legendFormat": "{{consumer}} from {{stream}}", "expr":
+       "max by (consumer, stream) (nats_consumer_pending_events)"},
+      {"refId": "C", "legendFormat": "webhook deliveries", "expr": "max(webhook_due_deliveries)"}]}
   ]
 }

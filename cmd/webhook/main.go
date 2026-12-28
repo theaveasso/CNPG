@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
@@ -99,6 +100,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	postgres.RegisterMetrics("main", pool)
 	webhook.RegisterMetrics(pool)
 
 	guard := webhook.Guard{AllowPrivate: cfg.AllowPrivate}
@@ -134,6 +136,7 @@ func run() error {
 			cc.Drain()
 			<-cc.Closed()
 		}()
+		natsx.RegisterMetrics(js, stream, webhook.Consumer)
 	}
 
 	probes := health.New(logger,
@@ -153,7 +156,7 @@ func run() error {
 		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
-		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(mux, logger), logger), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, debug.Mount(httpx.Standard(mux, logger)), logger), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		worker.Run(gctx)

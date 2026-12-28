@@ -43,6 +43,8 @@ services:
     image: "postgres:18-alpine"
     container_name: ${POSTGRES_CONTAINER_NAME:-postgres}
     restart: unless-stopped
+    # Counts every query, for make slow-queries.
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
     ports:
       - "127.0.0.1:5432:5432"
     environment:
@@ -164,6 +166,7 @@ services:
       WALLET_RECONCILE_EVERY: ${WALLET_RECONCILE_EVERY:-}
       WALLET_RECONCILE_AT: ${WALLET_RECONCILE_AT:-}
       WALLET_OUTBOX_RETENTION: ${WALLET_OUTBOX_RETENTION:-}
+      WALLET_BALANCES_EVERY: ${WALLET_BALANCES_EVERY:-}
     secrets: [auth_public_key, transfer_public_key]
     depends_on:
       wallet-migrate: {condition: service_completed_successfully}

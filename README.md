@@ -11,13 +11,15 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | Every exchange rate is out of date | conversions are refused, and the rest works |
 | 20 transfers of $10 race for a $50 wallet | exactly 5 succeed, and the balance never goes below zero |
 | The message broker is down | money still moves, and events go out when it's back |
-| A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
+| A service crashes halfway through a transfer | a worker finishes it, or gives the money back. An alert fires if one waits for more than two minutes |
+| The wallet is down for minutes | callers reach it again within seconds of its return, and the transfers that waited are finished |
 | The mail server is down | emails are tried 5 times, then kept so you can send them again |
 | A user's webhook server is down | deliveries are retried for a day, then kept until the user turns the endpoint on again. The other endpoints don't wait for it |
 | Redis is down | requests still work, more slowly and without rate limits. Risk limits still hold: Postgres does the counting |
 | 20 refunds race for one transfer | they never add up to more than the transfer |
 | A transfer looks risky | the money is set aside until a person decides, and goes back if nobody does |
 | Three copies of the wallet run at once | one leader runs the nightly jobs, and another takes over if it dies |
+| Slow statements and reports pile up | they wait for each other, on connections of their own. Payments don't wait for them |
 | Everything was down when a job was due | it runs once when a copy is back |
 | The payment provider's file is imported twice | nothing changes the second time |
 | Someone guesses passwords | after 5 failures on an account it has to wait, longer each time, and nothing shows which accounts exist |
@@ -79,6 +81,7 @@ Our services only talk to each other over mutual TLS: see [Security](#security).
 - Idempotency keys, saved in the same transaction as the money.
 - Currency conversion with quotes that expire and work once. Rates are exact decimals, rounding never favours the customer, and every currency balances on its own.
 - Refunds, in full or in parts, by the receiver. A refund is a transfer of its own, linked to the original.
+- Balances that stay fast however long the history is: a stored balance, plus the entries after it. Storing one takes no lock that a payment waits for, and the nightly check compares every one with the full sum.
 - A nightly check of the whole ledger, and of our deposits against the payment provider's file.
 - CSV statements whose lines add up from the opening to the closing balance.
 
@@ -91,6 +94,7 @@ Our services only talk to each other over mutual TLS: see [Security](#security).
 **Reliable services**
 - Transactional outbox with a relay to NATS JetStream: no lost events, and no events about money that never moved.
 - gRPC with deadlines, a retry budget, and retries only on calls that are safe to repeat.
+- Statements and reports have their own database connections, so they can't use up the ones payments need.
 - Ordered graceful shutdown, and time limits on servers and calls.
 - Liveness on `/healthz`, and readiness on `/readyz`, which names the dependency that is down.
 
@@ -118,8 +122,9 @@ Our services only talk to each other over mutual TLS: see [Security](#security).
 - One error format for the whole API. Internal details go to the logs, not to clients.
 - Settings checked at startup, with every problem reported at once.
 - One OpenTelemetry trace per request, across HTTP, gRPC, the outbox and NATS, up to the email it causes.
-- Prometheus metrics and a Grafana dashboard: traffic, errors, latency, transfers and outbox lag.
-
+- Prometheus metrics and a Grafana dashboard: traffic, errors, latency, transfers and how long they take, queues, and database connections.
+- A Go profiler in every service, for the ops certificate only.
+- A load test that fails when we are too slow, and then checks that every transfer and the money it moved agree.
 - Migrations are built into each service, which can apply them as a separate step with `-migrate`.
 - Images with no shell that run as a non-root user on a read-only filesystem. CI scans them for known vulnerabilities and lists what's inside.
 
@@ -406,6 +411,7 @@ Every service has a certificate with its name in it, in `secrets/tls`, from a CA
 | transfer, gRPC | 9083 | gateway |
 | transfer, reviews | 9093 | ops, with a reviewer's token |
 | webhook | 9085 | gateway |
+| the profiler, `/internal/debug/pprof/` | 9082, 9084, 9085, 9088, 9091, 9093 | ops |
 
 `make certs` makes new certificates, also while the services run: they first learn to trust the new CA, and get their certificates from it a few seconds later. They read the files again within 2 seconds. An alert fires two weeks before one expires. Postgres, Redis and NATS don't use TLS here yet.
 
@@ -417,6 +423,7 @@ Every service has a certificate with its name in it, in `secrets/tls`, from a CA
 | `AUTH_INTERNAL_ADDR` | `:9082` | where auth's API listens |
 | `WALLET_INTERNAL_ADDR` | `:9091` | where the wallet's HTTP API listens |
 | `WEBHOOK_INTERNAL_ADDR` | `:9085` | where webhook's API listens |
+| `GATEWAY_INTERNAL_ADDR`, `NOTIFICATION_INTERNAL_ADDR` | `:9088`, `:9084` | where their profilers listen. They have no internal API |
 | `GATEWAY_AUTH_ADDR`, `NOTIFICATION_AUTH_ADDR` | `localhost:9082` | where they find auth |
 
 ### Signing in
@@ -451,14 +458,16 @@ Someone who owns the database could still rewrite the whole log, or cut off its 
 | Job | When | What it does |
 |---|---|---|
 | `reconcile` | every day at 02:00 UTC | checks the books, and changes nothing |
+| `balances` | every 5 minutes | stores every wallet's balance, so reading one adds up only what came later |
 | `retention` | every hour | deletes published events after 7 days, unused quotes a day after they expire, expired idempotency keys, and job history after 90 days. Never the ledger |
 
-The copies of the wallet pick one leader with a Postgres lock, and only the leader runs jobs. If it loses the connection that holds the lock, it stops its job and another copy runs it again. That connection must go straight to Postgres, or through a proxy that doesn't share connections. A job that fails is tried 3 times, a minute apart. If a job was missed, only its latest run is made up. A new database counts as a missed run, so both jobs run the first time the wallet starts.
+The copies of the wallet pick one leader with a Postgres lock, and only the leader runs jobs. If it loses the connection that holds the lock, it stops its job and another copy runs it again. That connection must go straight to Postgres, or through a proxy that doesn't share connections. A job that fails is tried 3 times, a minute apart. If a job was missed, only its latest run is made up. A new database counts as a missed run, so every job runs the first time the wallet starts.
 
 | Command | What it does |
 |---|---|
 | `make run-job JOB=reconcile` | runs a job now, unless it is already running |
-| `make job-runs` | the last 20 runs, and how each one ended |
+| `make job-runs` | the last 10 runs of each job, and how each one ended |
+| `make books` | waits for the work in progress, then checks that no transfer is stuck, that every transfer matches its hold in the wallet, and everything `reconcile` checks |
 | `make reconciliation` | what the last check of the books found |
 | `make trial-balance DAY=2026-01-02` | every ledger account up to the end of a day, as CSV |
 
@@ -468,6 +477,7 @@ The copies of the wallet pick one leader with a Postgres lock, and only the lead
 |---|---|
 | `trial_balance`, `unbalanced_transaction` | debits and credits differ, in all or in one transaction |
 | `overdrawn_wallet` | a customer has less than nothing |
+| `stored_balance` | a stored balance isn't the sum of its entries. Empty `balance_snapshots` as the owner, and the next `balances` job makes them again |
 | `holds_account` | it isn't the sum of the open holds |
 | `refunds_too_big` | more was refunded than was paid |
 | `fx_position`, `fx_fees` | they aren't what the used quotes say |
@@ -495,6 +505,8 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 |---|---|---|
 | `WALLET_RECONCILE_EVERY` | `24h` | how often to check the books |
 | `WALLET_RECONCILE_AT` | `2h` | how long after midnight UTC |
+| `WALLET_BALANCES_EVERY` | `5m` | how often to store the balances, at least `1s` |
+| `WALLET_DB_REPORT_CONNS` | `4` | database connections for statements and reports, on top of `WALLET_DB_MAX_CONNS` (`10`) |
 | `WALLET_OUTBOX_RETENTION` | `168h` | how long published events are kept, at least `1h` |
 | `GATEWAY_WALLET_HTTP_ADDR` | `localhost:9091` | where the gateway gets statements |
 
@@ -505,9 +517,31 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, a certificate that expires, password guessing, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck transfers, stuck events, requests that wait for a database connection, late or failing webhooks, a certificate that expires, password guessing, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
+
+### Find out why it's slow
+
+| Command | What it shows |
+|---|---|
+| `make slow-queries` | the queries that took the most time, in every database. If Postgres has run since before this command existed, run `docker compose up -d` first |
+| `make profile SERVICE=wallet` | which functions of a service use the CPU, over 10 seconds. `KIND=heap`, `allocs` and `goroutine` show memory and waiting. For `make run-all`: the containers don't publish these ports |
+| `make bench` | the wallet with two years of history, 1.45 million entries, in a throwaway database |
+| `make loadtest` | up to 40 transfers a second through the running services |
+
+What `make bench` said before and after balances were stored, on one desktop computer with Postgres in Docker. The busy wallet has 105,000 deposits:
+
+| | Adding up every entry | Now |
+|---|---|---|
+| Balance of the busy wallet | 36 ms | 0.3 ms |
+| Hold and release on it | 42 ms | 5.5 ms |
+| Its statement for last month | 84 ms | about 20 ms |
+| Its statement for a month two years ago | 12 ms | 25 ms |
+| `reconcile` | 2.5 s | 1.9 s |
+| A deposit | 0.3 ms | 0.3 ms |
+
+The load test uses new wallets with a few entries each, so it is as fast as before: half the transfers take under 40 ms, and 99% under 80 ms.
 
 ## API
 
@@ -545,7 +579,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 ## Project layout
 
 ```
-cmd/                 one small main per program: the services, and tools for keys, certificates and calling internal APIs
+cmd/                 one small main per program: the services, and tools for keys, certificates, checking the books and calling internal APIs
 internal/
   auth/              accounts, passwords, tokens
   fx/                exchange rates, spread, fees and rounding
@@ -558,11 +592,12 @@ internal/
     walletevents/    the events other services can read
   webhook/           endpoints, secrets, deliveries and the worker that sends them
     signature/       signs and checks webhooks
-  platform/          shared pieces: errors, logging, mutual TLS, tokens, the audit log, health checks, migrations, idempotency, outbox, scheduled jobs, test containers, ...
+  platform/          shared pieces: errors, logging, mutual TLS, tokens, the audit log, health checks, migrations, idempotency, outbox, scheduled jobs, the profiler, test containers, ...
 db/                  migrations, built into the services, and SQL queries
 proto/               gRPC contracts
 gen/                 code generated by buf
 deploy/              Postgres, Prometheus and Grafana settings
+e2e/                 starts every service, and uses them like a client
 loadtest/            k6 load test
 scripts/             steady traffic, and the pretend provider's file
 Dockerfile           one for all six services
@@ -574,7 +609,8 @@ Dockerfile           one for all six services
 | Command | What it runs |
 |---|---|
 | `make test` | the fast tests, without Docker |
-| `make test-integration` | every test, on throwaway Postgres, NATS and Redis containers |
+| `make test-integration` | every test, on throwaway containers |
+| `make e2e` | only the end-to-end test: it builds and starts all six services with their own keys and databases, then signs up, deposits, transfers, refunds, converts, and checks the webhook, the emails and the books. `make test-integration` runs it too |
 | `make test-race` | the same, under the race detector |
 | `make cover` | the same, with test coverage |
 | `make lint` | gofmt, vet, staticcheck and buf lint |
@@ -582,11 +618,11 @@ Dockerfile           one for all six services
 | `make test-alerts` | the Prometheus config and alert rules |
 | `make images scan` | builds the images, writes an SBOM for each to `dist/`, and fails on a serious vulnerability that has a fix. The first run downloads a database of about 5 GB, kept in the `cnpg-grype-db` volume |
 | `make fuzz` | random page cursors, for 20 seconds |
-| `make loadtest` | 90 seconds of transfers through the running services; start them with `GATEWAY_IP_LIMIT=1000` and `TRANSFER_RISK_MAX_COUNT=1000` |
+| `make loadtest` | 90 seconds of transfers through the running services, then a check of the books. Start the services with `GATEWAY_IP_LIMIT=1000` and `TRANSFER_RISK_MAX_COUNT=1000`, or in containers with `make loadtest-up`, and add `BASE_URL=http://host.docker.internal:8090`. `PROFILE=smoke` takes 20 seconds, and is what CI runs |
+| `make bench` | the benchmarks, on two years of history |
 
 ## Not done yet
 
-- End-to-end tests that run all the services together. Today each package is tested on its own, against real databases in containers.
 - Deposits from a real payment provider. For now, any user can fund their own wallet.
 - TLS to Postgres, Redis and NATS.
 - Checking that an email address belongs to whoever registers it. Until then, registering shows which addresses have an account.

@@ -23,6 +23,7 @@ type Config struct {
 	DBUrl           string
 	OwnerURL        string // who runs the migrations
 	DBMaxConns      int
+	DBReportConns   int // for statements and reconciliations, on top of DBMaxConns
 	MigrateOnStart  bool
 	RedisUrl        string
 	NatsUrl         string
@@ -40,6 +41,7 @@ type Config struct {
 type jobsConfig struct {
 	ReconcileEvery  time.Duration
 	ReconcileAt     time.Duration // how far into each period: 2h, once a day, is 02:00 UTC
+	BalancesEvery   time.Duration
 	OutboxRetention time.Duration
 }
 
@@ -55,6 +57,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		DBUrl:           databaseURL(env),
 		OwnerURL:        cli.OwnerURL(env, "wallet"),
 		DBMaxConns:      env.Int("WALLET_DB_MAX_CONNS", 10),
+		DBReportConns:   env.Int("WALLET_DB_REPORT_CONNS", 4),
 		RedisUrl:        env.Required("WALLET_REDIS_URL"),
 		NatsUrl:         env.Required("WALLET_NATS_URL"),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),
@@ -79,6 +82,9 @@ func loadConfig(env *config.Env) (Config, error) {
 
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
+	}
+	if c.DBReportConns < 1 || c.DBReportConns > 100 {
+		env.Invalid("WALLET_DB_REPORT_CONNS", "must be between 1 and 100")
 	}
 	c.checkFX(env)
 	return c, env.Err()
@@ -114,6 +120,7 @@ func loadJobs(env *config.Env) jobsConfig {
 	c := jobsConfig{
 		ReconcileEvery:  env.Duration("WALLET_RECONCILE_EVERY", 24*time.Hour),
 		ReconcileAt:     env.Duration("WALLET_RECONCILE_AT", 2*time.Hour),
+		BalancesEvery:   env.Duration("WALLET_BALANCES_EVERY", 5*time.Minute),
 		OutboxRetention: env.Duration("WALLET_OUTBOX_RETENTION", 7*24*time.Hour),
 	}
 	if c.ReconcileEvery < time.Second {
@@ -121,6 +128,9 @@ func loadJobs(env *config.Env) jobsConfig {
 	}
 	if c.ReconcileAt < 0 {
 		env.Invalid("WALLET_RECONCILE_AT", "must not be negative")
+	}
+	if c.BalancesEvery < time.Second {
+		env.Invalid("WALLET_BALANCES_EVERY", "must be at least 1s")
 	}
 	if c.OutboxRetention < time.Hour {
 		env.Invalid("WALLET_OUTBOX_RETENTION", "must be at least 1h")

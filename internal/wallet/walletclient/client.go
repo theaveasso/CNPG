@@ -57,6 +57,7 @@ type Client struct {
 func New(target string, creds credentials.TransportCredentials, timeout time.Duration, opts ...grpc.DialOption) (*Client, error) {
 	opts = append([]grpc.DialOption{
 		grpc.WithTransportCredentials(creds),
+		grpcx.Reconnect(),
 		grpc.WithDefaultServiceConfig(serviceConfig),
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithChainUnaryInterceptor(grpcx.PropagateRequestID, grpcx.Deadline(timeout)),

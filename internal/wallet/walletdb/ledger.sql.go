@@ -13,19 +13,24 @@ import (
 )
 
 const balanceBefore = `-- name: BalanceBefore :one
-SELECT coalesce(sum(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END), 0)::bigint AS balance
-FROM entries e
-JOIN accounts a ON a.id = e.account_id
-WHERE e.account_id = $1 AND e.created_at < $2
+SELECT (b.balance - coalesce((
+    SELECT sum(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END)
+    FROM entries e
+    WHERE e.account_id = a.id AND e.created_at >= $1
+), 0))::bigint AS balance
+FROM accounts a
+JOIN account_balances b ON b.account_id = a.id
+WHERE a.id = $2
 `
 
 type BalanceBeforeParams struct {
-	AccountID uuid.UUID `json:"account_id"`
 	Before    time.Time `json:"before"`
+	AccountID uuid.UUID `json:"account_id"`
 }
 
+// Counts back from the balance now, because most statements are about the last weeks.
 func (q *Queries) BalanceBefore(ctx context.Context, arg BalanceBeforeParams) (int64, error) {
-	row := q.db.QueryRow(ctx, balanceBefore, arg.AccountID, arg.Before)
+	row := q.db.QueryRow(ctx, balanceBefore, arg.Before, arg.AccountID)
 	var balance int64
 	err := row.Scan(&balance)
 	return balance, err

@@ -10,6 +10,11 @@ tests:
       - {series: 'http_request_duration_seconds_count{service="wallet",code="500"}', values: '0+1x60'}
       - {series: 'rpc_duration_seconds_count{service="wallet",code="FailedPrecondition"}', values: '0+100x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '5x60'}
+      - {series: 'transfer_oldest_step_seconds{service="transfer"}', values: '0x20 45x4 200x3 0x33'}
+      - {series: 'db_pool_acquires_total{service="wallet",pool="main"}', values: '0+1000x60'}
+      - {series: 'db_pool_wait_seconds_total{service="wallet",pool="main"}', values: '0+10x60'}
+      - {series: 'db_pool_acquires_total{service="wallet",pool="reports"}', values: '0+1x60'}
+      - {series: 'db_pool_wait_seconds_total{service="wallet",pool="reports"}', values: '0+10x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '3x60'}
       - {series: 'reconciliation_discrepancies{service="wallet"}', values: '_x20 0x40'}
       - {series: 'job_runs_total{service="wallet",name="reconcile",status="succeeded"}', values: '0+1x60'}
@@ -31,6 +36,9 @@ tests:
       - {eval_time: 10m, alertname: ServiceDown}
       - {eval_time: 10m, alertname: HighErrorRate}
       - {eval_time: 10m, alertname: OutboxStuck}
+      - {eval_time: 7m, alertname: TransfersStuck}
+      - {eval_time: 10m, alertname: TransfersStuck}
+      - {eval_time: 14m, alertname: DatabasePoolBusy}
       - {eval_time: 10m, alertname: ExchangeRatesUnavailable}
       - {eval_time: 10m, alertname: NewDeadLetters}
       - {eval_time: 10m, alertname: ReviewsExpired}
@@ -84,6 +92,10 @@ tests:
       - {series: 'rpc_duration_seconds_count{service="transfer",code="OK"}', values: '0+50x60'}
       - {series: 'rpc_duration_seconds_count{service="transfer",code="Internal"}', values: '0+50x60'}
       - {series: 'outbox_lag_seconds{service="wallet"}', values: '120x60'}
+      - {series: 'transfer_oldest_step_seconds{service="transfer",instance="a"}', values: '0x20 60+15x40'}
+      - {series: 'transfer_oldest_step_seconds{service="transfer",instance="b"}', values: '0x20 60+15x40'}
+      - {series: 'db_pool_acquires_total{service="transfer",pool="main"}', values: '0+100x60'}
+      - {series: 'db_pool_wait_seconds_total{service="transfer",pool="main"}', values: '0+50x60'}
       - {series: 'fx_rates_unavailable_total{service="wallet"}', values: '0x30 1x30'}
       - {series: 'reconciliation_discrepancies{service="wallet",instance="a"}', values: '0x30 2x30'}
       - {series: 'reconciliation_discrepancies{service="wallet",instance="b"}', values: '0x30 2x30'}
@@ -114,6 +126,17 @@ tests:
         exp_alerts:
           - exp_labels: {service: wallet}
             exp_annotations: {summary: "wallet: the oldest event has waited 2m 0s"}
+      - {eval_time: 6m, alertname: TransfersStuck}
+      - eval_time: 10m
+        alertname: TransfersStuck
+        exp_alerts:
+          - exp_labels: {service: transfer}
+            exp_annotations: {summary: "transfer: a transfer has waited 5m 45s for its next step, with money on hold"}
+      - eval_time: 14m
+        alertname: DatabasePoolBusy
+        exp_alerts:
+          - exp_labels: {service: transfer}
+            exp_annotations: {summary: "transfer: requests wait 500ms for a database connection"}
       - eval_time: 10m
         alertname: ExchangeRatesUnavailable
         exp_alerts:

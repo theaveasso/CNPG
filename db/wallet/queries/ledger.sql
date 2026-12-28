@@ -18,10 +18,15 @@ ORDER BY e.id DESC
 LIMIT @page_size;
 
 -- name: BalanceBefore :one
-SELECT coalesce(sum(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END), 0)::bigint AS balance
-FROM entries e
-JOIN accounts a ON a.id = e.account_id
-WHERE e.account_id = @account_id AND e.created_at < @before;
+-- Counts back from the balance now, because most statements are about the last weeks.
+SELECT (b.balance - coalesce((
+    SELECT sum(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END)
+    FROM entries e
+    WHERE e.account_id = a.id AND e.created_at >= @before
+), 0))::bigint AS balance
+FROM accounts a
+JOIN account_balances b ON b.account_id = a.id
+WHERE a.id = @account_id;
 
 -- name: ListEntriesBetween :many
 -- Oldest first, after the entry (after_time, after_id).

@@ -147,7 +147,11 @@ func cell(s string) string {
 // WriteTrialBalance writes every ledger account's debits and credits up to the end of a day,
 // as CSV. The total of each currency has a balance of zero.
 func (s *Store) WriteTrialBalance(ctx context.Context, w io.Writer, day time.Time) error {
-	lines, err := s.q.TrialBalance(ctx, day.AddDate(0, 0, 1))
+	var lines []walletdb.TrialBalanceRow
+	err := s.inSnapshot(ctx, func(tx pgx.Tx) (err error) {
+		lines, err = s.q.WithTx(tx).TrialBalance(ctx, day.AddDate(0, 0, 1))
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("trial balance: %w", err)
 	}

@@ -27,13 +27,17 @@ var deadLetters = promauto.NewCounter(prometheus.CounterOpts{
 	Help: "Messages we gave up on and saved as dead letters.",
 })
 
-const ackWait = 30 * time.Second
+const (
+	Consumer = "notification"
+
+	ackWait = 30 * time.Second
+)
 
 func (n *Notifier) Consume(
 	ctx context.Context, js jetstream.JetStream, stream string, subjects ...string,
 ) (jetstream.ConsumeContext, error) {
 	consumer, err := js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
-		Durable:        "notification",
+		Durable:        Consumer,
 		Description:    "tells users what happened to their money",
 		FilterSubjects: subjects,
 		DeliverPolicy:  jetstream.DeliverNewPolicy,

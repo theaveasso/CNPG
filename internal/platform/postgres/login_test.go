@@ -52,6 +52,7 @@ func TestRuntimeRole(t *testing.T) {
 			`DELETE FROM accounts`,
 			`UPDATE settlement_lines SET amount = 1`,
 			`DELETE FROM holds`,
+			`DELETE FROM balance_snapshots`,
 		},
 		"transfer": {
 			`UPDATE risk_decisions SET decision = 'allow'`,

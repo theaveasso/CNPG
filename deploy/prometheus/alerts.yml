@@ -32,6 +32,22 @@ groups:
         annotations:
           summary: "{{ $labels.service }}: the oldest event has waited {{ $value | humanizeDuration }}"
 
+      - alert: TransfersStuck
+        # The recovery worker picks up a transfer after 30 seconds, and tries again every 10.
+        expr: max by (service) (transfer_oldest_step_seconds) > 120
+        for: 1m
+        annotations:
+          summary: "{{ $labels.service }}: a transfer has waited {{ $value | humanizeDuration }} for its next step, with money on hold"
+
+      - alert: DatabasePoolBusy
+        # Only the main pools: reports may wait for each other.
+        expr: |
+          sum by (service) (rate(db_pool_wait_seconds_total{pool="main"}[5m]))
+            / sum by (service) (rate(db_pool_acquires_total{pool="main"}[5m])) > 0.1
+        for: 5m
+        annotations:
+          summary: "{{ $labels.service }}: requests wait {{ $value | humanizeDuration }} for a database connection"
+
       - alert: WebhooksDelayed
         # Only what waits for receivers that work: a queue behind a broken one is its owner's to fix.
         expr: max(webhook_lag_seconds) > 300

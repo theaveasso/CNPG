@@ -1,5 +1,5 @@
 // A load test of transfers, through the gateway, the way clients call it.
-// setup() signs up 50 users from one address, so start the services with
+// setup() signs up the users from one address, so start the services with
 // GATEWAY_IP_LIMIT=1000 first, and TRANSFER_RISK_MAX_COUNT=1000, because each
 // user sends more than the usual limit. Then transfers arrive at a set rate, however
 // slowly we answer: an open model, like real traffic.
@@ -7,9 +7,28 @@ import http from 'k6/http';
 import { check, fail } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
-// The gateway allows a user 120 requests a minute: at 40 transfers a
-// second, 50 users send about 50 each.
-const USERS = 50;
+// The gateway allows a user 120 requests a minute. In both profiles they send about half that.
+const PROFILES = {
+  smoke: {
+    users: 20,
+    stages: [
+      { duration: '5s', target: 15 },
+      { duration: '15s', target: 15 },
+    ],
+  },
+  full: {
+    users: 50,
+    stages: [
+      { duration: '30s', target: 40 }, // up to 40 transfers a second
+      { duration: '45s', target: 40 }, // hold it there
+      { duration: '15s', target: 0 }, // and back down
+    ],
+  },
+};
+const PROFILE = PROFILES[__ENV.PROFILE || 'full'];
+if (!PROFILE) {
+  throw new Error(`PROFILE must be one of ${Object.keys(PROFILES).join(', ')}`);
+}
 const PASSWORD = 'correct horse battery staple';
 
 export const options = {
@@ -21,11 +40,7 @@ export const options = {
       timeUnit: '1s',
       preAllocatedVUs: 20,
       maxVUs: 100,
-      stages: [
-        { duration: '30s', target: 40 }, // up to 40 transfers a second
-        { duration: '45s', target: 40 }, // hold it there
-        { duration: '15s', target: 0 }, // and back down
-      ],
+      stages: PROFILE.stages,
     },
   },
   // If any of these fails, so does the run, with an exit code CI can see.
@@ -33,6 +48,9 @@ export const options = {
     'http_req_failed{name:transfer}': ['rate<0.01'],
     'http_req_duration{name:transfer}': ['p(95)<200', 'p(99)<500'],
     checks: ['rate>0.99'],
+    // Transfers k6 couldn't send in time, because we answered too slowly. Without this they
+    // would only be missing from the results.
+    dropped_iterations: ['count<1'],
   },
   summaryTrendStats: ['med', 'p(95)', 'p(99)', 'max'],
 };
@@ -61,7 +79,7 @@ function post(path, body, token, name, status) {
 export function setup() {
   const run = Date.now();
   const users = [];
-  for (let i = 0; i < USERS; i++) {
+  for (let i = 0; i < PROFILE.users; i++) {
     const email = `load-${run}-${i}@example.com`;
     post('/v1/auth/register', { email, password: PASSWORD }, null, 'register', 201);
     const token = post('/v1/auth/login', { email, password: PASSWORD }, null, 'login', 200)
@@ -80,7 +98,11 @@ export default function (users) {
   const res = http.post(`${BASE_URL}/v1/transfers`, JSON.stringify({
     from: users[i].wallet, to: users[j].wallet, amount: 100, currency: 'USD',
   }), params(users[i].token, 'transfer'));
-  check(res, { 'transfer: 201': (r) => r.status === 201 });
+  // A transfer that was refused is a 201 too.
+  check(res, {
+    'transfer: 201': (r) => r.status === 201,
+    'transfer: completed': (r) => r.status === 201 && r.json('status') === 'completed',
+  });
 }
 
 // k6's own summary is long. This one fits a terminal: the transfers, their

@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
@@ -84,6 +85,7 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	postgres.RegisterMetrics("main", pool)
 	logger.Info("connect to postgres", "max_conns", pool.Config().MaxConns)
 
 	id, err := mtls.Load(cfg.TLSDir)
@@ -122,7 +124,7 @@ func run() error {
 	})
 	g.Go(func() error {
 		logger.Info("auth service listening", "addr", cfg.InternalAddr, "metrics", cfg.HTTPAddr)
-		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, httpx.Standard(api, logger), logger), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, debug.Mount(httpx.Standard(api, logger)), logger), cfg.ShutdownTimeout)
 	})
 	return g.Wait()
 }

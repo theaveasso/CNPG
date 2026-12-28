@@ -31,8 +31,7 @@ import (
 
 const retentionJob = "retention"
 
-func walletJobs(pool *pgxpool.Pool, cfg jobsConfig) []jobs.Job {
-	store := wallet.NewStore(pool)
+func walletJobs(pool *pgxpool.Pool, store *wallet.Store, cfg jobsConfig) []jobs.Job {
 	return []jobs.Job{
 		{
 			Name:    wallet.ReconcileJob,
@@ -40,6 +39,12 @@ func walletJobs(pool *pgxpool.Pool, cfg jobsConfig) []jobs.Job {
 			At:      cfg.ReconcileAt,
 			Timeout: time.Hour,
 			Run:     store.RunReconciliation,
+		},
+		{
+			Name:    wallet.BalancesJob,
+			Every:   cfg.BalancesEvery,
+			Timeout: 10 * time.Minute,
+			Run:     store.RunBalanceSnapshots,
 		},
 		{
 			Name:    retentionJob,
@@ -65,7 +70,7 @@ type commands struct {
 
 func registerCommands() commands {
 	return commands{
-		job:          flag.String("run-job", "", "run a job now, reconcile or retention, and exit"),
+		job:          flag.String("run-job", "", "run a job now, reconcile, balances or retention, and exit"),
 		settlement:   flag.String("import-settlement", "", "import a CSV `file` from the payment provider, compare it with our deposits, and exit"),
 		trialBalance: flag.Bool("trial-balance", false, "print a trial balance as CSV, and exit"),
 		day:          flag.String("day", "", "the UTC day for -trial-balance, today by default, or for an empty settlement file"),
@@ -103,7 +108,7 @@ func (c commands) run(w io.Writer) error {
 
 	switch {
 	case *c.job != "":
-		summary, err := jobs.NewRunner(pool, logger, walletJobs(pool, cfg)...).RunNow(ctx, *c.job)
+		summary, err := jobs.NewRunner(pool, logger, walletJobs(pool, wallet.NewStore(pool), cfg)...).RunNow(ctx, *c.job)
 		return errors.Join(err, printSummary(w, summary))
 	case *c.settlement != "":
 		return importSettlement(ctx, w, wallet.NewStore(pool), *c.settlement, day)
@@ -136,6 +141,8 @@ func printSummary(w io.Writer, summary any) error {
 	switch s := summary.(type) {
 	case wallet.Reconciliation:
 		return printReconciliation(w, s)
+	case wallet.BalanceSnapshots:
+		fmt.Fprintf(w, "stored the balances of %d accounts\n", s.Accounts)
 	case map[string]int64:
 		for _, table := range slices.Sorted(maps.Keys(s)) {
 			fmt.Fprintf(w, "deleted %d from %s\n", s[table], table)

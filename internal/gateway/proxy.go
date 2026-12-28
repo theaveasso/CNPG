@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httputil"
+	"sync"
 
 	"github.com/theaveasso/cnpg/internal/platform/clientip"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
@@ -27,8 +28,17 @@ func newProxy(to Upstream) *httputil.ReverseProxy {
 			return nil
 		},
 		ErrorHandler: proxyError,
+		BufferPool:   buffers,
 	}
 }
+
+// bufferPool lends the proxies the 32 KB buffer they copy each answer with.
+type bufferPool struct{ sync.Pool }
+
+var buffers = &bufferPool{sync.Pool{New: func() any { return new([32 << 10]byte) }}}
+
+func (p *bufferPool) Get() []byte  { return p.Pool.Get().(*[32 << 10]byte)[:] }
+func (p *bufferPool) Put(b []byte) { p.Pool.Put((*[32 << 10]byte)(b)) }
 
 func proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	var sizeErr *http.MaxBytesError

@@ -15,6 +15,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
@@ -119,6 +120,10 @@ func run() error {
 	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
 	g.Go(func() error {
 		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.MetricsAddr, probes.Register), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		profiler := debug.Mount(http.HandlerFunc(httpx.NotFound))
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, profiler, logger), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error { return httpx.Serve(gctx, srv, cfg.ShutdownTimeout) })
 	return g.Wait()

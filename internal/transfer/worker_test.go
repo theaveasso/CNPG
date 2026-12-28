@@ -105,6 +105,33 @@ func TestRecover(t *testing.T) {
 	}
 }
 
+func TestRecoverManyAtOnce(t *testing.T) {
+	pool := newTestPool(t)
+	const transfers = 2*recoverBatch + 5
+	w := newFakeWallet(1000)
+	w.fault = fault{"place", false}
+	svc := NewService(pool, w, newSigner(t), testOptions(t))
+	req := newRequest(1)
+	for range transfers {
+		owner := uuid.New()
+		forget(t, pool, owner)
+		if _, err := svc.Create(t.Context(), owner, "key-1", req); status.Code(err) != codes.Unavailable {
+			t.Fatalf("err = %v, want unavailable", err)
+		}
+		exec(t, pool, `UPDATE transfers SET locked_until = now() - interval '1 hour' WHERE owner_id = $1`, owner)
+	}
+	if err := svc.recoverBatch(t.Context()); err != nil {
+		t.Fatalf("still down: %v", err)
+	}
+	exec(t, pool, `UPDATE transfers SET locked_until = now() - interval '1 hour' WHERE status = 'pending'`)
+
+	w.fault = fault{}
+	if err := svc.recoverBatch(t.Context()); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	w.want(t, 1000-transfers, transfers)
+}
+
 func TestRecoverContinuesTrace(t *testing.T) {
 	pool := newTestPool(t)
 	if _, err := telemetry.Setup(t.Context(), telemetry.Options{}); err != nil {

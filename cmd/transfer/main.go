@@ -16,6 +16,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/authn"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
@@ -96,7 +97,9 @@ func run() error {
 		return err
 	}
 	defer pool.Close()
+	postgres.RegisterMetrics("main", pool)
 	outbox.RegisterMetrics(pool)
+	transfer.RegisterMetrics(pool)
 
 	id, err := mtls.Load(cfg.TLSDir)
 	if err != nil {
@@ -183,7 +186,7 @@ func run() error {
 	})
 	g.Go(func() error {
 		reviews := transfer.NewReviewHandler(svc, verifier, logger)
-		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, reviews, logger), cfg.ShutdownTimeout)
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, debug.Mount(reviews), logger), cfg.ShutdownTimeout)
 	})
 	g.Go(func() error {
 		logger.Info("transfer grpc listening", "addr", cfg.GRPCAddr, "reviews", cfg.InternalAddr, "metrics", cfg.MetricsAddr)

@@ -1,13 +1,10 @@
 package webhook
 
 import (
-	"context"
-	"math"
-	"time"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"go.opentelemetry.io/otel"
 )
 
@@ -42,27 +39,24 @@ func init() {
 	}
 }
 
-// RegisterMetrics adds the lag. It leaves out receivers that are failing, because their
-// queue is theirs to fix.
-func RegisterMetrics(pool *pgxpool.Pool) {
-	promauto.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "webhook_lag_seconds",
-		Help: "How long the oldest due delivery to a healthy endpoint has waited.",
-	}, func() float64 { return lag(pool) })
-}
-
-func lag(pool *pgxpool.Pool) float64 {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	var seconds float64
-	err := pool.QueryRow(ctx, `
-		SELECT coalesce(extract(epoch FROM now() - min(d.next_attempt_at)), 0)::float8
-		FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id
+const (
+	dueRows = ` FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id
 		WHERE d.state = 'pending' AND d.next_attempt_at <= now()
 			AND (d.leased_until IS NULL OR d.leased_until <= now())
-			AND e.disabled_at IS NULL AND e.consecutive_failures = 0`).Scan(&seconds)
-	if err != nil {
-		return math.NaN()
-	}
-	return seconds
+			AND e.disabled_at IS NULL AND e.consecutive_failures = 0`
+	lagSQL = `SELECT coalesce(extract(epoch FROM now() - min(d.next_attempt_at)), 0)::float8` + dueRows
+	dueSQL = `SELECT count(*)::float8` + dueRows
+)
+
+// RegisterMetrics adds the queue. It leaves out receivers that are failing, because their
+// queue is theirs to fix.
+func RegisterMetrics(pool *pgxpool.Pool) {
+	postgres.RegisterQuery(prometheus.GaugeOpts{
+		Name: "webhook_lag_seconds",
+		Help: "How long the oldest due delivery to a healthy endpoint has waited.",
+	}, pool, lagSQL)
+	postgres.RegisterQuery(prometheus.GaugeOpts{
+		Name: "webhook_due_deliveries",
+		Help: "Deliveries to healthy endpoints that are due, and that no worker has started.",
+	}, pool, dueSQL)
 }

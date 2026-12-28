@@ -12,7 +12,11 @@ import (
 
 func checkBooks(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	r, err := NewStore(pool).Reconcile(context.Background())
+	store := NewStore(pool)
+	if _, err := store.SnapshotBalances(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.Reconcile(context.Background())
 	if err != nil {
 		t.Fatalf("check the books: %v", err)
 	}
@@ -25,11 +29,25 @@ func TestBooksBalanceUnderLoad(t *testing.T) {
 	t.Parallel()
 	const wallets, payments, start = 5, 300, 10_000
 	pool := newTestPool(t)
-	svc := NewService(NewStore(pool))
+	store := NewStore(pool)
+	svc := NewService(store)
 	var ids [wallets]string
 	for i := range ids {
 		_, ids[i] = newTestWallet(t, svc, start)
 	}
+
+	snapshotter := NewStore(newTestPool(t))
+	ctx, stop := context.WithCancel(t.Context())
+	snapshots := make(chan int, 1)
+	go func() {
+		n := 0
+		for ; ctx.Err() == nil; n++ {
+			if _, err := snapshotter.SnapshotBalances(ctx); err != nil && ctx.Err() == nil {
+				t.Errorf("snapshot: %v", err)
+			}
+		}
+		snapshots <- n
+	}()
 
 	refused := 0
 	for _, err := range inParallel(payments, func(int) error {
@@ -56,7 +74,9 @@ func TestBooksBalanceUnderLoad(t *testing.T) {
 			t.Errorf("payment: %v", err)
 		}
 	}
-	t.Logf("%d of %d payments refused for insufficient funds", refused, payments)
+	stop()
+	t.Logf("%d of %d payments refused for insufficient funds, during %d snapshots", refused, payments, <-snapshots)
+	wantFullSums(t, pool)
 
 	var total int64
 	err := pool.QueryRow(t.Context(), `

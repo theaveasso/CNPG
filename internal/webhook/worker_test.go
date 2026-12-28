@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -398,16 +399,19 @@ func TestLagCountsOnlyHealthyEndpoints(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, WorkerOptions{})
 	f.endpoint(t, "https://shop.example")
-	if got := lag(f.pool); got != 0 {
+	if got := postgres.QueryNumber(f.pool, lagSQL); got != 0 {
 		t.Errorf("lag with nothing to send = %v, want 0", got)
 	}
 	f.event(t)
 	f.exec(t, "UPDATE webhook_deliveries SET next_attempt_at = now() - interval '100 seconds'")
-	if got := lag(f.pool); got < 100 || got > 130 {
+	if got := postgres.QueryNumber(f.pool, lagSQL); got < 100 || got > 130 {
 		t.Errorf("lag = %v, want about 100", got)
 	}
+	if got := postgres.QueryNumber(f.pool, dueSQL); got != 1 {
+		t.Errorf("%v deliveries due, want 1", got)
+	}
 	f.exec(t, "UPDATE webhook_endpoints SET consecutive_failures = 1, failing_since = now()")
-	if got := lag(f.pool); got != 0 {
+	if got := postgres.QueryNumber(f.pool, lagSQL); got != 0 {
 		t.Errorf("lag of a failing endpoint = %v, want 0", got)
 	}
 }

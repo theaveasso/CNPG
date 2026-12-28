@@ -12,6 +12,7 @@ import (
 type Config struct {
 	Env             string
 	HTTPAddr        string
+	InternalAddr    string // the profiler
 	ShutdownTimeout time.Duration
 	DrainDelay      time.Duration // how long readiness fails before the servers stop
 	LogLevel        slog.Level
@@ -30,6 +31,7 @@ func loadConfig(env *config.Env) (Config, error) {
 	c := Config{
 		Env:             env.OneOf("APP_ENV", "dev", "dev", "prod"),
 		HTTPAddr:        probeAddr(env),
+		InternalAddr:    env.String("NOTIFICATION_INTERNAL_ADDR", ":9084"),
 		ShutdownTimeout: env.Duration("NOTIFICATION_SHUTDOWN_TIMEOUT", 15*time.Second),
 		DrainDelay:      env.Duration("NOTIFICATION_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelDebug, logging.ParseLevel),

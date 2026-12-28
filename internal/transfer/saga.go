@@ -60,6 +60,9 @@ func (s *Service) advance(ctx context.Context, t Transfer) (moved Transfer, err 
 	}
 	if finished(moved) {
 		transfersFinished.WithLabelValues(string(moved.Status)).Inc()
+		if !moved.ReviewExpiresAt.Valid {
+			transferDuration.WithLabelValues(string(moved.Status)).Observe(moved.UpdatedAt.Sub(moved.CreatedAt).Seconds())
+		}
 	}
 	if moved.Status == StatusFailed {
 		s.forget(ctx, moved)

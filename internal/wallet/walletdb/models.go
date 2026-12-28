@@ -181,7 +181,6 @@ type Account struct {
 	Kind          AccountKind    `json:"kind"`
 }
 
-// Current balance per account, signed relative to its normal balance.
 type AccountBalance struct {
 	AccountID uuid.UUID `json:"account_id"`
 	Name      string    `json:"name"`

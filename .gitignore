@@ -4,3 +4,4 @@ secrets/
 cover.out
 dist/
 /*.csv
+*.pprof

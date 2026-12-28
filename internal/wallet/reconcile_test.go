@@ -73,6 +73,9 @@ func TestReconcileFindsTampering(t *testing.T) {
 	if _, err := bob.CaptureHold(t.Context(), refund, dollars); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.SnapshotBalances(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	system := func(name, currency string) string {
 		acc, err := store.GetSettlementAccount(t.Context(), name, currency)
 		if err != nil {
@@ -91,7 +94,7 @@ func TestReconcileFindsTampering(t *testing.T) {
 		{
 			"a changed deposit", `UPDATE entries SET amount = amount + 1000 WHERE transaction_id = $1 AND direction = 'credit'`,
 			[]any{deposit.ID},
-			[]string{"trial_balance all entries USD 0 -1000", "unbalanced_transaction " + deposit.ID.String() + " USD 0 -1000"},
+			[]string{"stored_balance " + dollars + " USD 45150 44150", "trial_balance all entries USD 0 -1000", "unbalanced_transaction " + deposit.ID.String() + " USD 0 -1000"},
 		},
 		{
 			"two mistakes that cancel out", `UPDATE entries SET amount = amount + CASE direction WHEN 'credit' THEN 1000 ELSE 0 END
@@ -100,6 +103,10 @@ func TestReconcileFindsTampering(t *testing.T) {
 					OR (transaction_id = $2 AND direction = 'debit')`,
 			[]any{deposit.ID, hold.HoldTxID},
 			[]string{"unbalanced_transaction " + deposit.ID.String() + " USD 0 -1000", "unbalanced_transaction " + hold.HoldTxID.String() + " USD 0 1000"},
+		},
+		{
+			"a stored balance that is off", `UPDATE balance_snapshots SET balance = balance + 5 WHERE account_id = $1`, []any{bobs},
+			[]string{"stored_balance " + bobs + " USD 100 105"},
 		},
 		{
 			"a hold that disappeared", `DELETE FROM holds WHERE id = $1`, []any{hold.ID},

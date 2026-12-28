@@ -17,6 +17,8 @@ import (
 )
 
 const (
+	Consumer = "webhook"
+
 	ackWait    = 30 * time.Second
 	fanOutWait = 5 * time.Second
 )
@@ -34,7 +36,7 @@ func NewFanOut(db webhookdb.DBTX, wake func(), logger *slog.Logger) *FanOut {
 
 func (f *FanOut) Consume(ctx context.Context, js jetstream.JetStream, stream string, subjects ...string) (jetstream.ConsumeContext, error) {
 	consumer, err := js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
-		Durable:        "webhook",
+		Durable:        Consumer,
 		Description:    "turns events into webhook deliveries",
 		FilterSubjects: subjects,
 		DeliverPolicy:  jetstream.DeliverNewPolicy,

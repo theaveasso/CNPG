@@ -44,7 +44,7 @@ func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, er
 	}
 
 	// Pool sizing
-	cfg.MinConns = 2
+	cfg.MinConns = min(2, maxConns)
 	cfg.MaxConns = maxConns
 
 	// Recycle connections now and then

@@ -34,23 +34,35 @@ func (s *Service) Recover(ctx context.Context) {
 	}
 }
 
+// recoverBatch goes on while it finishes whole batches, so what an outage left behind doesn't
+// wait for one tick after another.
 func (s *Service) recoverBatch(ctx context.Context) error {
+	for {
+		finished, err := s.recoverSome(ctx)
+		if err != nil || finished < recoverBatch {
+			return err
+		}
+	}
+}
+
+func (s *Service) recoverSome(ctx context.Context) (finished int, err error) {
 	rows, err := s.q.ListUnfinished(ctx, transferdb.ListUnfinishedParams{IdleSeconds: idleSeconds, BatchSize: recoverBatch})
 	if err != nil {
-		return fmt.Errorf("list unfinished transfers: %w", err)
+		return 0, fmt.Errorf("list unfinished transfers: %w", err)
 	}
 	for _, row := range rows {
 		id, ctx := row.ID, telemetry.Extract(ctx, row.TraceContext)
 		t, err := s.resume(ctx, id)
 		switch {
 		case ctx.Err() != nil:
-			return ctx.Err()
+			return finished, ctx.Err()
 		case errors.Is(err, idempotency.ErrInProgress):
 		case err != nil:
 			slog.WarnContext(ctx, "transfer still unfinished, will retry", "id", id, "err", err)
 		default:
+			finished++
 			slog.InfoContext(ctx, "transfer recovered", "id", id, "status", t.Status)
 		}
 	}
-	return nil
+	return finished, nil
 }

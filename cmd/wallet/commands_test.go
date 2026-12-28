@@ -71,7 +71,7 @@ func TestRetentionJob(t *testing.T) {
 	ledger := `SELECT (SELECT count(*) FROM transactions) + (SELECT count(*) FROM entries) + (SELECT count(*) FROM accounts)`
 	before := count(t, pool, ledger)
 
-	all := walletJobs(pool, jobsConfig{ReconcileEvery: 24 * time.Hour, OutboxRetention: 7 * 24 * time.Hour})
+	all := walletJobs(pool, wallet.NewStore(pool), jobsConfig{ReconcileEvery: 24 * time.Hour, BalancesEvery: time.Minute, OutboxRetention: 7 * 24 * time.Hour})
 	runner := jobs.NewRunner(pool, slog.New(slog.DiscardHandler), all...)
 	for i, want := range []map[string]int64{
 		{"outbox": 2500, "idempotency_keys": 1000, "fx_quotes": 1, "job_runs": 1},

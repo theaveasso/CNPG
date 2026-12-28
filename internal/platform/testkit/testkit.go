@@ -1,4 +1,4 @@
-// Package testkit starts throwaway Postgres, NATS and Redis containers for tests.
+// Package testkit starts throwaway containers for tests.
 package testkit
 
 import (
@@ -14,6 +14,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/nats"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/modules/redis"
+	"github.com/testcontainers/testcontainers-go/wait"
 )
 
 // The same images as docker-compose.yml.
@@ -21,6 +22,7 @@ const (
 	postgresImage = "postgres:18-alpine"
 	natsImage     = "nats:2.11-alpine"
 	redisImage    = "redis:8.12-alpine"
+	mailpitImage  = "axllent/mailpit:v1.27"
 )
 
 type Kit struct {
@@ -60,7 +62,7 @@ func (k *Kit) Postgres(service string) string {
 	if k.err != nil {
 		return ""
 	}
-	dir := filepath.Join(moduleRoot(), "db", service, "migrations")
+	dir := filepath.Join(ModuleRoot(), "db", service, "migrations")
 	migrations, _ := filepath.Glob(filepath.Join(dir, "*.up.sql"))
 	if len(migrations) == 0 {
 		k.err = fmt.Errorf("no migrations in %s", dir)
@@ -106,7 +108,9 @@ func (k *Kit) Redis() string {
 	k.err = err
 	return url
 }
-func moduleRoot() string {
+
+// ModuleRoot is the directory with go.mod.
+func ModuleRoot() string {
 	dir, _ := os.Getwd()
 	for dir != filepath.Dir(dir) {
 		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
@@ -115,4 +119,22 @@ func moduleRoot() string {
 		dir = filepath.Dir(dir)
 	}
 	return dir
+}
+
+// Mailpit catches every email. It returns where to send them, and the API that lists them.
+func (k *Kit) Mailpit() (smtp, api string) {
+	if k.err != nil {
+		return "", ""
+	}
+	c, err := testcontainers.Run(k.ctx, mailpitImage,
+		testcontainers.WithExposedPorts("1025/tcp", "8025/tcp"),
+		testcontainers.WithWaitStrategy(wait.ForHTTP("/readyz").WithPort("8025/tcp")))
+	if !k.keep(c, err) {
+		return "", ""
+	}
+	if smtp, k.err = c.PortEndpoint(k.ctx, "1025/tcp", ""); k.err != nil {
+		return "", ""
+	}
+	api, k.err = c.PortEndpoint(k.ctx, "8025/tcp", "http")
+	return smtp, api
 }

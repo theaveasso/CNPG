@@ -46,7 +46,7 @@ generate:
 
 PKGS ?= ./...
 
-.PHONY: test test-integration test-race cover fuzz fuzz-seeds loadtest
+.PHONY: test test-integration test-race cover fuzz fuzz-seeds bench e2e loadtest loadtest-up books
 
 # Fast tests, without Docker.
 test:
@@ -70,10 +70,31 @@ fuzz-seeds:
 fuzz:
 	go test -run=NONE -fuzz=FuzzDecodeCursor -fuzztime=20s ./internal/wallet
 
+# On two years of history in a throwaway database.
+BENCH ?= .
+bench:
+	go test -run=NONE -bench=$(BENCH) -benchtime=2s ./internal/wallet ./internal/gateway
+
+# Starts every service, on containers of its own, and uses them like a client would.
+e2e:
+	go test -count=1 $(TESTFLAGS) ./e2e
+
 # Needs every service running, with GATEWAY_IP_LIMIT=1000 and TRANSFER_RISK_MAX_COUNT=1000.
+# PROFILE=smoke is a short one. Afterwards it checks the books.
 BASE_URL ?= http://host.docker.internal:8080
+PROFILE  ?= full
 loadtest:
-	docker run --rm -i -e BASE_URL=$(BASE_URL) grafana/k6:2.4.0 run - < loadtest/transfers.js
+	docker run --rm -i $(DOCKER_FLAGS) -e BASE_URL=$(BASE_URL) -e PROFILE=$(PROFILE) grafana/k6:2.4.0 run - < loadtest/transfers.js
+	go run ./cmd/books -since 5m
+
+# Everything in containers, ready for: make loadtest BASE_URL=http://host.docker.internal:8090
+loadtest-up: export GATEWAY_IP_LIMIT = 1000
+loadtest-up: export TRANSFER_RISK_MAX_COUNT = 1000
+loadtest-up: compose-up
+
+# Checks that no transfer is stuck, and that transfers, holds and the ledger all agree.
+books:
+	@go run ./cmd/books
 
 .PHONY: test-alerts
 
@@ -174,13 +195,13 @@ WALLET_SQL := docker compose exec -T postgres psql -U cnpg -d wallet
 FILE       ?= settlement.csv
 DAY        ?=
 
-# Runs a job now, whether the wallet is running or not: reconcile or retention.
+# Runs a job now, whether the wallet is running or not: reconcile, balances or retention.
 run-job:
 	$(if $(JOB),,$(error usage: make run-job JOB=reconcile))
 	@go run ./cmd/wallet -run-job $(JOB)
 
 job-runs:
-	@$(WALLET_SQL) -c "SELECT id, job, slot, status, started_at, finished_at - started_at AS took, left(error, 50) AS error FROM job_runs ORDER BY id DESC LIMIT 20"
+	@$(WALLET_SQL) -c "SELECT id, job, slot, status, started_at, finished_at - started_at AS took, left(error, 50) AS error FROM (SELECT *, row_number() OVER (PARTITION BY job ORDER BY id DESC) AS n FROM job_runs) AS r WHERE n <= 10 ORDER BY job, id DESC"
 
 # What the last reconciliation found.
 reconciliation:
@@ -211,6 +232,26 @@ audit-log:
 # Finds the first record someone changed. HEAD is what an earlier check printed.
 verify-audit:
 	@go run ./cmd/$(SERVICE) -verify-audit $(if $(HEAD),-audit-head $(HEAD))
+
+.PHONY: profile slow-queries
+
+INTERNAL_auth         := 9082
+INTERNAL_notification := 9084
+INTERNAL_webhook      := 9085
+INTERNAL_gateway      := 9088
+INTERNAL_wallet       := 9091
+INTERNAL_transfer     := 9093
+
+# What a service of make run-all does for 10 seconds: the functions that use the most CPU.
+# KIND=heap, allocs or goroutine shows something else.
+KIND ?= profile
+profile: dist
+	go run ./cmd/ops -o dist/$(SERVICE).$(KIND).pprof $(SERVICE) "https://localhost:$(INTERNAL_$(SERVICE))/internal/debug/pprof/$(KIND)$(if $(filter profile,$(KIND)),?seconds=10)"
+	go tool pprof -top -nodecount=25 dist/$(SERVICE).$(KIND).pprof
+
+# The queries that took the most time in every database, since Postgres started counting.
+slow-queries:
+	@docker compose exec -T postgres psql -q -U $(or $(POSTGRES_USER),cnpg) -d postgres -c "SET client_min_messages = warning" -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements" -c "SELECT d.datname AS database, calls, round(total_exec_time) AS total_ms, round(mean_exec_time::numeric, 2) AS mean_ms, left(regexp_replace(query, '\s+', ' ', 'g'), 90) AS query FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid ORDER BY total_exec_time DESC LIMIT 15"
 
 # Every key and certificate. It keeps the ones that are there.
 keys:

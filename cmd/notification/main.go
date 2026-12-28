@@ -16,6 +16,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/notification"
 	"github.com/theaveasso/cnpg/internal/platform/cli"
 	"github.com/theaveasso/cnpg/internal/platform/config"
+	"github.com/theaveasso/cnpg/internal/platform/debug"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
@@ -26,6 +27,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"github.com/theaveasso/cnpg/internal/wallet/walletevents"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"golang.org/x/sync/errgroup"
 )
 
 var version = "dev"
@@ -83,6 +85,7 @@ func run(replay bool) error {
 		return err
 	}
 	defer pool.Close()
+	postgres.RegisterMetrics("main", pool)
 
 	id, err := mtls.Load(cfg.TLSDir)
 	if err != nil {
@@ -135,6 +138,7 @@ func run(replay bool) error {
 			cc.Drain()
 			<-cc.Closed()
 		}()
+		natsx.RegisterMetrics(js, stream, notification.Consumer)
 	}
 
 	// Its work arrives through NATS, so without NATS it isn't ready.
@@ -143,5 +147,13 @@ func run(replay bool) error {
 		health.Require("nats", natsx.Connected(nc)),
 	)
 	logger.Info("notification listening", "addr", cfg.HTTPAddr)
-	return httpx.Serve(probes.Drain(ctx, cfg.DrainDelay), telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
+	g, gctx := errgroup.WithContext(probes.Drain(ctx, cfg.DrainDelay))
+	g.Go(func() error {
+		return httpx.Serve(gctx, telemetry.MetricsServer(cfg.HTTPAddr, probes.Register), cfg.ShutdownTimeout)
+	})
+	g.Go(func() error {
+		profiler := debug.Mount(http.HandlerFunc(httpx.NotFound))
+		return httpx.Serve(gctx, id.HTTPServer(cfg.InternalAddr, profiler, logger), cfg.ShutdownTimeout)
+	})
+	return g.Wait()
 }
