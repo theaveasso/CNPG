@@ -1,0 +1,93 @@
+package transfer
+
+import (
+	"context"
+	"fmt"
+
+	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
+	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type Wallet interface {
+	PlaceHold(ctx context.Context, req *walletv1.PlaceHoldRequest, opts ...grpc.CallOption) (*walletv1.PlaceHoldResponse, error)
+	CaptureHold(ctx context.Context, req *walletv1.CaptureHoldRequest, opts ...grpc.CallOption) (*walletv1.CaptureHoldResponse, error)
+	ReleaseHold(ctx context.Context, req *walletv1.ReleaseHoldRequest, opts ...grpc.CallOption) (*walletv1.ReleaseHoldResponse, error)
+}
+
+func (s *Service) run(ctx context.Context, t Transfer) (Transfer, error) {
+	for !finished(t) {
+		next, reason, err := s.step(ctx, t)
+		if err != nil {
+			return Transfer{}, fmt.Errorf("transfer %s is %s: %w", t.ID, t.Status, err)
+		}
+		t, err = s.q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})
+		if err != nil {
+			return Transfer{}, fmt.Errorf("move transfer to %s: %w", next, err)
+		}
+	}
+	return t, nil
+}
+
+func (s *Service) step(ctx context.Context, t Transfer) (next Status, reason string, err error) {
+	if t.Status == StatusPending {
+		err := s.hold(ctx, t)
+		if reason, refused := refusal(err); refused {
+			return StatusFailed, reason, nil
+		}
+		return StatusHeld, "", err
+	}
+
+	err = s.capture(ctx, t)
+	if reason, refused := refusal(err); refused {
+		return StatusFailed, reason, s.release(ctx, t)
+	}
+	return StatusCompleted, "", err
+}
+
+func (s *Service) hold(ctx context.Context, t Transfer) error {
+	_, err := s.wallet.PlaceHold(ctx, &walletv1.PlaceHoldRequest{
+		HoldId:   t.ID.String(),
+		WalletId: t.FromWalletID.String(),
+		Amount:   &walletv1.Money{AmountMinor: t.Amount, Currency: t.Currency},
+	})
+	return err
+}
+
+func (s *Service) capture(ctx context.Context, t Transfer) error {
+	_, err := s.wallet.CaptureHold(ctx, &walletv1.CaptureHoldRequest{
+		HoldId:     t.ID.String(),
+		ToWalletId: t.ToWalletID.String(),
+	})
+	return err
+}
+
+func (s *Service) release(ctx context.Context, t Transfer) error {
+	_, err := s.wallet.ReleaseHold(ctx, &walletv1.ReleaseHoldRequest{HoldId: t.ID.String()})
+	return err
+}
+
+func refusal(err error) (reason string, refused bool) {
+	s := status.Convert(err)
+	switch s.Code() {
+	case codes.InvalidArgument:
+		reason = "invalid_wallet"
+	case codes.NotFound:
+		reason = "not_found"
+	case codes.AlreadyExists:
+		reason = "conflict"
+	case codes.FailedPrecondition:
+		reason = "refused"
+	default:
+		return "", false
+	}
+	for _, d := range s.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			reason = info.GetReason()
+		}
+	}
+	return reason, true
+}
