@@ -11,6 +11,7 @@ A payments backend in Go: wallets, deposits and transfers on a double-entry ledg
 | The message broker is down | money still moves, and events go out when it's back |
 | A service crashes halfway through a transfer | a worker finishes it, or gives the money back |
 | The mail server is down | emails are tried 5 times, then kept so you can send them again |
+| A user's webhook server is down | deliveries are retried for a day, then kept until the user turns the endpoint on again. The other endpoints don't wait for it |
 | Redis is down | requests still work, more slowly and without rate limits |
 | A service gets `SIGTERM` | it says it isn't ready, finishes the requests in progress, then closes its connections |
 | Several copies of a service start on a new database | one applies the migrations and the others wait for it |
@@ -37,6 +38,10 @@ flowchart TD
     nats --> note["Notification :8084"]
     note -- "email addresses" --> auth
     note --> ndb[("Postgres: notification")]
+    gw -- "HTTP" --> hook["Webhook :8085"]
+    nats --> hook
+    hook --> hdb[("Postgres: webhook")]
+    hook -- "signed HTTPS" --> theirs["Users' servers"]
     note -- "SMTP" --> mail["Mailpit"]
 ```
 
@@ -47,6 +52,7 @@ flowchart TD
 | **wallet** | The ledger, holds, idempotency and events |
 | **transfer** | Moves money between wallets as a saga: hold, then capture or release |
 | **notification** | Emails users when a transfer is sent, received or fails |
+| **webhook** | Sends the same news to users' own servers: signed, retried and logged |
 | **eventlog** | A small durable consumer that prints wallet and transfer events |
 
 ## What's inside
@@ -61,6 +67,12 @@ flowchart TD
 - gRPC with deadlines, a retry budget, and retries only on calls that are safe to repeat.
 - Ordered graceful shutdown, and time limits on servers and calls.
 - Liveness on `/healthz`, and readiness on `/readyz`, which names the dependency that is down.
+
+**Webhooks**
+- Signed the [Standard Webhooks](https://www.standardwebhooks.com) way, so receivers can use its ready-made libraries. A secret is shown once and saved encrypted. After it is replaced, the old one keeps signing for a while too.
+- Never sent to a private address, this computer or a cloud's metadata service. The check is on the address of every connection, after DNS, and redirects are not followed.
+- Each endpoint gets a few deliveries at a time, and only one while it is failing, so a slow server holds up nobody else.
+- An endpoint that fails for a day is turned off, and its owner can see why. Its deliveries wait, and go out when it is turned on again.
 
 **A safe edge**
 - Token-bucket rate limits in Redis, shared by every gateway: per IP on login, per user after it.
@@ -104,7 +116,7 @@ To watch the events too, run `make run-eventlog` in a second terminal. `make run
 make compose-up
 ```
 
-This builds the images and starts all five services beside Postgres and the rest, with the gateway on http://localhost:8090. Only the gateway has a port on your computer, so `make run-all` can run at the same time, on the same databases. `make compose-down` stops the services and leaves the rest running. A plain `docker compose up -d` never starts them.
+This builds the images and starts all six services beside Postgres and the rest, with the gateway on http://localhost:8090. Only the gateway has a port on your computer, so `make run-all` can run at the same time, on the same databases. `make compose-down` stops the services and leaves the rest running. A plain `docker compose up -d` never starts them.
 
 For more copies of a service: `docker compose --profile app up -d --scale wallet=3`.
 
@@ -127,8 +139,8 @@ Each service also has two flags: `-healthcheck` exits 0 if the running service i
 
 | Setting | Default | What it does |
 |---|---|---|
-| `MIGRATE_ON_START` | `true` in dev, `false` in prod | apply migrations at startup. When it's off, a service refuses to start on a database that is behind |
-| `AUTH_DRAIN_DELAY`, `WALLET_DRAIN_DELAY`, `TRANSFER_DRAIN_DELAY`, `NOTIFICATION_DRAIN_DELAY`, `GATEWAY_DRAIN_DELAY` | `0s` | how long `/readyz` fails before the servers stop, so load balancers can notice |
+| `MIGRATE_ON_START` | `true` in dev, `false` in prod | apply migrations at startup, and create the database if there is none. When it's off, a service refuses to start on a database that is behind |
+| `AUTH_DRAIN_DELAY`, `WALLET_DRAIN_DELAY`, `TRANSFER_DRAIN_DELAY`, `NOTIFICATION_DRAIN_DELAY`, `WEBHOOK_DRAIN_DELAY`, `GATEWAY_DRAIN_DELAY` | `0s` | how long `/readyz` fails before the servers stop, so load balancers can notice |
 | `APP_GATEWAY_PORT` | `8090` | the gateway's port with `make compose-up` |
 | `CNPG_UID` | `65532` | the user the containers run as. On Linux, `make compose-up` sets it to you, so they can read your keys |
 
@@ -171,6 +183,59 @@ The `eventlog` terminal shows one deposit, not ten:
 
 The emails are in your browser at http://localhost:8025. Mailpit catches them all, so nothing reaches real people. If the mail server was down too long, `make dead-letters` lists what wasn't sent, and `make replay-dead-letters` sends it.
 
+## Webhooks
+
+A webhook to your own computer is refused unless you allow it, so put this in `.env`, as `.env.example` does, and restart `make run-all`:
+
+```bash
+WEBHOOK_ALLOW_PRIVATE_ADDRESSES=true
+```
+
+Create an endpoint with the token and wallet from [Try it](#try-it), and keep the secret. It is shown only this once:
+
+```bash
+HOOK=$(curl -s $API/v1/webhooks/endpoints -H "Authorization: Bearer $TOKEN" -H "$JSON" \
+  -d '{"url":"http://localhost:8099/webhooks","event_types":["wallet.deposit.completed.v1","transfer.completed.v1"]}')
+ENDPOINT=$(echo "$HOOK" | jq -r .id)
+echo "$HOOK" | jq -r .secret
+```
+
+In another terminal, start a server that checks every signature and skips repeats, then send it a test:
+
+```bash
+make run-webhook-receiver WEBHOOK_SECRET=whsec_...
+curl -s -X POST $API/v1/webhooks/endpoints/$ENDPOINT/ping -H "Authorization: Bearer $TOKEN"
+curl -s $API/v1/webhooks/endpoints/$ENDPOINT/deliveries -H "Authorization: Bearer $TOKEN"
+```
+
+`FLAGS="-answer 503"` makes the receiver broken, and `FLAGS="-delay 30s"` makes it dead. With `make compose-up`, use `http://host.docker.internal:8099/webhooks` as the URL and add `FLAGS="-addr 0.0.0.0:8099"`.
+
+| Event | Who gets it |
+|---|---|
+| `transfer.completed.v1`, `transfer.failed.v1` | the user who sent the money |
+| `wallet.transfer.received.v1` | the user who got it |
+| `wallet.deposit.completed.v1` | the owner of the wallet |
+
+A receiver answers with any 2xx within the time limit. The same event can arrive twice, always with the same `Webhook-Id`, and events can arrive out of order. An answer of `410 Gone` turns the endpoint off at once.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `WEBHOOK_DATABASE_URL` | required | with an older `.env`, `make run-webhook` uses the notification service's server and login |
+| `WEBHOOK_NATS_URL` | `nats://localhost:4222` | where events come from |
+| `WEBHOOK_AUTH_PUBLIC_KEY_FILE` | `secrets/auth_ed25519.pub.pem` | checks access tokens |
+| `WEBHOOK_SECRET_KEY_FILE` | `secrets/webhook.key` | encrypts signing secrets: 32 bytes in base64, made by `make keys`. Without this key, the saved secrets are lost |
+| `WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | `false` | also allows `http`, this computer and private networks. Refused when `APP_ENV` is `prod` |
+| `WEBHOOK_TIMEOUT` | `10s` | how long a receiver has to answer, at most 30 seconds |
+| `WEBHOOK_RETRY_SCHEDULE` | `5s,5m,30m,2h,5h,10h,10h` | the wait before each retry |
+| `WEBHOOK_DISABLE_AFTER` | `24h` | how long every attempt has to fail, at least 5 in a row, before the endpoint is turned off |
+| `WEBHOOK_MAX_ENDPOINTS` | `10` | endpoints for each user |
+| `WEBHOOK_SECRET_OVERLAP` | `24h` | how long a replaced secret keeps signing. `overlap_seconds` in the request changes it, and 0 ends the old one now |
+| `WEBHOOK_CONCURRENCY`, `WEBHOOK_ENDPOINT_CONCURRENCY` | `200`, `4` | deliveries at once from each copy, and to one endpoint |
+| `WEBHOOK_RETENTION` | `720h` | how long the delivery log is kept, waiting deliveries included |
+| `GATEWAY_WEBHOOK_URL` | `http://localhost:8085` | where the gateway finds the service |
+
+`WEBHOOK_HTTP_ADDR`, `WEBHOOK_DB_MAX_CONNS` and `WEBHOOK_SHUTDOWN_TIMEOUT` work like the other services' settings.
+
 ## See what it's doing
 
 | Open | To see |
@@ -178,7 +243,7 @@ The emails are in your browser at http://localhost:8025. Mailpit catches them al
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, unsent emails |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck events, late or failing webhooks, unsent emails |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -197,6 +262,15 @@ The emails are in your browser at http://localhost:8025. Mailpit catches them al
 | `GET /v1/wallets/{id}/entries` | its history, in pages (`limit`, `cursor`) | token |
 | `POST /v1/wallets/{id}/deposits` | add money | token, `Idempotency-Key` |
 | `POST /v1/transfers` | move money to another wallet | token, `Idempotency-Key` |
+| `POST /v1/webhooks/endpoints` | add an endpoint (`url`, `event_types`) and get its secret | token |
+| `GET /v1/webhooks/endpoints` | your endpoints, and why one is off | token |
+| `GET`, `PATCH`, `DELETE /v1/webhooks/endpoints/{id}` | see, change or remove one | token |
+| `POST /v1/webhooks/endpoints/{id}/ping` | send a test delivery | token |
+| `POST /v1/webhooks/endpoints/{id}/rotate-secret` | get a new secret (`overlap_seconds`) | token |
+| `POST /v1/webhooks/endpoints/{id}/enable` | turn it on again, and send what waited | token |
+| `GET /v1/webhooks/endpoints/{id}/deliveries` | its log, in pages (`limit`, `cursor`, `state`) | token |
+| `GET /v1/webhooks/deliveries/{id}` | one delivery: its body and every attempt | token |
+| `POST /v1/webhooks/deliveries/{id}/replay` | send it again | token |
 
 ## Project layout
 
@@ -210,13 +284,15 @@ internal/
   wallet/            ledger, holds, REST and gRPC servers
     walletclient/    gRPC client with deadlines and retries
     walletevents/    the events other services can read
+  webhook/           endpoints, secrets, deliveries and the worker that sends them
+    signature/       signs and checks webhooks
   platform/          shared pieces: errors, logging, health checks, migrations, idempotency, outbox, test containers, ...
 db/                  migrations, built into the services, and SQL queries
 proto/               gRPC contracts
 gen/                 code generated by buf
 deploy/              Postgres, Prometheus and Grafana settings
 loadtest/            k6 load test
-Dockerfile           one for all five services
+Dockerfile           one for all six services
 .github/workflows/   CI
 ```
 

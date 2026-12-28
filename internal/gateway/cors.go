@@ -20,7 +20,7 @@ func cors(origins []string) httpx.Middleware {
 			}
 			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
 				if allowed {
-					header.Set("Access-Control-Allow-Methods", "GET, POST")
+					header.Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE")
 					header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-ID")
 					header.Set("Access-Control-Max-Age", "600") // the browser can skip preflights for ten minutes
 				}

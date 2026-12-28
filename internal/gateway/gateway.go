@@ -15,10 +15,14 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
-const authTimeout = 5 * time.Second
+const (
+	authTimeout    = 5 * time.Second
+	webhookTimeout = 5 * time.Second
+)
 
 type Config struct {
 	AuthURL   *url.URL               // the auth service, over HTTP
+	Webhooks  *url.URL               // the webhook service, over HTTP
 	Wallet    *walletclient.Client   // the wallet service, over gRPC
 	Transfer  *transferclient.Client // the transfer service, over gRPC
 	Verifier  *authn.Verifier
@@ -42,6 +46,9 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /v1/auth/refresh", byIP(auth))
 	mux.Handle("POST /v1/auth/logout", byIP(auth))
 	mux.Handle("GET /v1/auth/me", cfg.Verifier.Require(byUser(auth)))
+
+	webhooks := timeout(webhookTimeout)(newProxy(cfg.Webhooks))
+	mux.Handle("/v1/webhooks/", cfg.Verifier.Require(byUser(webhooks)))
 
 	private := func(fn httpx.HandlerFunc) http.Handler {
 		return cfg.Verifier.Require(byUser(rpc(fn)))

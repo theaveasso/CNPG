@@ -107,6 +107,32 @@ func TestMigrateManyCopiesAtOnce(t *testing.T) {
 	}
 }
 
+func TestMigrateCreatesTheDatabase(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("needs Docker")
+	}
+	u, err := url.Parse(postgresURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/not-there-yet"
+
+	var g errgroup.Group
+	for range 8 {
+		g.Go(func() error {
+			_, err := postgres.Migrate(t.Context(), u.String(), migrations("CREATE TABLE a ()"))
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if n := query[int](t, u.String(), "SELECT count(*) FROM a"); n != 0 {
+		t.Errorf("rows = %d, want an empty table", n)
+	}
+}
+
 func TestMigrateWaitsForMigrateCommand(t *testing.T) {
 	t.Parallel()
 	dsn := emptyDatabase(t)
@@ -147,7 +173,7 @@ func TestMigrateWaitsForMigrateCommand(t *testing.T) {
 
 func TestMigrateEveryService(t *testing.T) {
 	t.Parallel()
-	for _, service := range []string{"auth", "wallet", "transfer", "notification"} {
+	for _, service := range []string{"auth", "wallet", "transfer", "notification", "webhook"} {
 		t.Run(service, func(t *testing.T) {
 			t.Parallel()
 			files := db.Migrations(service)

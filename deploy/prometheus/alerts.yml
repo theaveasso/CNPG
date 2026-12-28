@@ -32,6 +32,22 @@ groups:
         annotations:
           summary: "{{ $labels.service }}: the oldest event has waited {{ $value | humanizeDuration }}"
 
+      - alert: WebhooksDelayed
+        # Only what waits for receivers that work: a queue behind a broken one is its owner's to fix.
+        expr: max(webhook_lag_seconds) > 300
+        for: 2m
+        annotations:
+          summary: "Webhooks are late: the oldest has waited {{ $value | humanizeDuration }}"
+
+      - alert: WebhooksFailing
+        # One broken receiver is normal. Nearly all of them at once is more likely our own network.
+        expr: |
+          sum(rate(webhook_attempts_total{result!="succeeded"}[10m]))
+            / sum(rate(webhook_attempts_total[10m])) > 0.9
+        for: 10m
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of webhook attempts fail: check our own network first"
+
       - alert: NewDeadLetters
         expr: increase(notification_dead_letters_total[10m]) > 0
         annotations:

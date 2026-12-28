@@ -76,7 +76,7 @@ test-alerts:
 	@docker compose run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
 	@docker compose run --rm --no-deps --entrypoint promtool prometheus test rules /etc/prometheus/alerts_test.yml
 
-APP   := auth wallet transfer notification gateway
+APP   := auth wallet transfer notification webhook gateway
 SYFT  := anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03
 GRYPE := anchore/grype:v0.124.0@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77
 
@@ -109,7 +109,7 @@ compose-up: keys
 compose-down:
 	docker compose --profile app rm --stop --force $(APP) $(patsubst %,%-migrate,$(filter-out gateway,$(APP)))
 
-.PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification dead-letters replay-dead-letters keys run-eventlog
+.PHONY: run-all run-gateway run-wallet run-auth run-transfer run-notification run-webhook run-webhook-receiver dead-letters replay-dead-letters keys run-eventlog
 
 -include .env
 export
@@ -119,7 +119,7 @@ run-%: export OTEL_EXPORTER_OTLP_ENDPOINT ?= http://localhost:4318
 
 # Every service in one terminal. Ctrl+C stops them all.
 run-all:
-	@"$(MAKE)" -j5 run-auth run-wallet run-transfer run-notification run-gateway
+	@"$(MAKE)" -j6 run-auth run-wallet run-transfer run-notification run-webhook run-gateway
 
 run-gateway:
 	go run ./cmd/gateway
@@ -132,6 +132,19 @@ run-transfer:
 
 run-notification:
 	go run ./cmd/notification
+
+# An older .env has no database for it, so it uses the notification service's server and login.
+run-webhook: export WEBHOOK_DATABASE_URL ?= $(subst /notification,/webhook,$(NOTIFICATION_DATABASE_URL))
+run-webhook: secrets/webhook.key
+	go run ./cmd/webhook
+
+secrets/webhook.key:
+	go run ./cmd/keygen
+
+# A server that checks your webhooks: make run-webhook-receiver WEBHOOK_SECRET=whsec_...
+# FLAGS="-answer 503" plays a broken one, and FLAGS="-delay 30s" a dead one.
+run-webhook-receiver:
+	go run ./cmd/webhook-receiver $(FLAGS)
 
 dead-letters:
 	@docker compose exec -T postgres psql -U cnpg -d notification -c "SELECT stream, seq, deliveries, left(error, 70) AS error FROM dead_letters WHERE replayed_at IS NULL"

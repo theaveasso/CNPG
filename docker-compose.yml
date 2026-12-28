@@ -193,6 +193,28 @@ services:
     image: cnpg/notification
     environment: *notification-env
 
+  webhook:
+    <<: *app
+    image: cnpg/webhook
+    build: {context: ., args: {SERVICE: webhook, VERSION: "${VERSION:-dev}"}}
+    environment: &webhook-env
+      <<: *db-env
+      WEBHOOK_DATABASE_URL: postgres://postgres:5432/webhook?sslmode=disable
+      WEBHOOK_NATS_URL: nats://nats:4222
+      WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      WEBHOOK_SECRET_KEY_FILE: /run/secrets/webhook_secret_key
+      WEBHOOK_ALLOW_PRIVATE_ADDRESSES: ${WEBHOOK_ALLOW_PRIVATE_ADDRESSES:-false}
+    secrets: [auth_public_key, webhook_secret_key]
+    # For receivers on this computer: http://host.docker.internal:8099/webhooks
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      webhook-migrate: {condition: service_completed_successfully}
+      nats: {condition: service_healthy}
+  webhook-migrate:
+    <<: *migrate
+    image: cnpg/webhook
+    environment: *webhook-env
+
   gateway:
     <<: *app
     image: cnpg/gateway
@@ -203,6 +225,7 @@ services:
       <<: *app-env
       GATEWAY_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       GATEWAY_AUTH_URL: http://auth:8082
+      GATEWAY_WEBHOOK_URL: http://webhook:8085
       GATEWAY_WALLET_ADDR: dns:///wallet:9081
       GATEWAY_TRANSFER_ADDR: dns:///transfer:9083
       GATEWAY_REDIS_URL: redis://redis:6379/0
@@ -223,3 +246,4 @@ secrets:
   auth_public_key: {file: secrets/auth_ed25519.pub.pem}
   transfer_private_key: {file: secrets/transfer_ed25519.pem}
   transfer_public_key: {file: secrets/transfer_ed25519.pub.pem}
+  webhook_secret_key: {file: secrets/webhook.key}

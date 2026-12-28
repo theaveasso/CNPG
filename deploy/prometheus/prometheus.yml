@@ -18,6 +18,8 @@ scrape_configs:
         labels: {service: transfer}
       - targets: ["host.docker.internal:8084"]
         labels: {service: notification}
+      - targets: ["host.docker.internal:8085"]
+        labels: {service: webhook}
 
   # Our services, with make compose-up. When they aren't running, their names don't resolve.
   - job_name: cnpg-compose
@@ -27,5 +29,6 @@ scrape_configs:
       - {names: [auth], type: A, port: 8082, refresh_interval: 10s}
       - {names: [transfer], type: A, port: 8083, refresh_interval: 10s}
       - {names: [notification], type: A, port: 8084, refresh_interval: 10s}
+      - {names: [webhook], type: A, port: 8085, refresh_interval: 10s}
     relabel_configs:
       - {source_labels: [__meta_dns_name], target_label: service}

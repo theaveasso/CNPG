@@ -17,6 +17,35 @@ tests:
       - {eval_time: 10m, alertname: OutboxStuck}
       - {eval_time: 10m, alertname: NewDeadLetters}
 
+  - name: some failing receivers raise nothing
+    interval: 15s
+    input_series:
+      - {series: 'webhook_lag_seconds{service="webhook"}', values: '30x60 400x4 30x60'}
+      - {series: 'webhook_attempts_total{service="webhook",result="succeeded"}', values: '0+20x124'}
+      - {series: 'webhook_attempts_total{service="webhook",result="retrying"}', values: '0+80x124'}
+    alert_rule_test:
+      - {eval_time: 16m, alertname: WebhooksDelayed}
+      - {eval_time: 30m, alertname: WebhooksFailing}
+
+  - name: late and failing webhooks raise alerts
+    interval: 15s
+    input_series:
+      - {series: 'webhook_lag_seconds{service="webhook"}', values: '600x120'}
+      - {series: 'webhook_attempts_total{service="webhook",result="succeeded"}', values: '0+5x120'}
+      - {series: 'webhook_attempts_total{service="webhook",result="retrying"}', values: '0+75x120'}
+      - {series: 'webhook_attempts_total{service="webhook",result="failed"}', values: '0+20x120'}
+    alert_rule_test:
+      - {eval_time: 1m, alertname: WebhooksDelayed}
+      - eval_time: 5m
+        alertname: WebhooksDelayed
+        exp_alerts:
+          - exp_annotations: {summary: "Webhooks are late: the oldest has waited 10m 0s"}
+      - {eval_time: 5m, alertname: WebhooksFailing}
+      - eval_time: 25m
+        alertname: WebhooksFailing
+        exp_alerts:
+          - exp_annotations: {summary: "95% of webhook attempts fail: check our own network first"}
+
   - name: a service with one copy up is not down
     interval: 15s
     input_series:

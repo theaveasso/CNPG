@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"fmt"
 	"os"
@@ -21,6 +22,29 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if err := generateSecret("webhook.key"); err != nil {
+		fmt.Fprintln(os.Stderr, "keygen:", err)
+		os.Exit(1)
+	}
+}
+
+// generateSecret writes 32 random bytes in base64, like openssl rand -base64 32.
+func generateSecret(name string) error {
+	path := filepath.Join(dir, name)
+	if _, err := os.Stat(path); err == nil {
+		fmt.Println("kept", path)
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	key := make([]byte, 32)
+	rand.Read(key)
+	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(key)+"\n"), 0o600); err != nil {
+		return err
+	}
+	fmt.Println("wrote", path)
+	return nil
 }
 
 func generate(service string) error {

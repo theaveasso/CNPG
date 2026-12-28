@@ -27,6 +27,7 @@ type Config struct {
 	UserLimit       int
 	Origins         []string
 	AuthURL         *url.URL
+	WebhookURL      *url.URL
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -45,6 +46,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		UserLimit:       env.Int("GATEWAY_USER_LIMIT", 120),
 		Origins:         strings.Split(env.String("GATEWAY_CORS_ORIGINS", "http://localhost:5173"), ","),
 		AuthURL:         config.Parse(env, "GATEWAY_AUTH_URL", &url.URL{Scheme: "http", Host: "localhost:8082"}, url.Parse),
+		WebhookURL:      config.Parse(env, "GATEWAY_WEBHOOK_URL", &url.URL{Scheme: "http", Host: "localhost:8085"}, url.Parse),
 	}
 
 	format := "text"

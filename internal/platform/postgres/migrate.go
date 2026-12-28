@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"time"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -20,9 +21,15 @@ import (
 // How long one copy of a service waits while another one migrates.
 const migrateLockTimeout = 10 * time.Minute
 
-const undefinedTable = "42P01"
+const (
+	undefinedTable    = "42P01"
+	undefinedDatabase = "3D000"
+	duplicateDatabase = "42P04"
+	uniqueViolation   = "23505"
+)
 
 // Migrate applies the migrations the database doesn't have yet and returns its version.
+// It creates the database first if there is none.
 // Any number of copies can call it at once: a Postgres advisory lock lets one work while
 // the rest wait. A database that is ahead of files is left alone, so an old version can
 // still start during a rollout or after a rollback. When ctx ends, the migration that is
@@ -41,6 +48,9 @@ func Migrate(ctx context.Context, dsn string, files fs.FS) (uint, error) {
 		return 0, fmt.Errorf("migrate: parse dsn: %w", err)
 	}
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	if err := ensureDatabase(ctx, cfg.ConnConfig); err != nil {
+		return 0, fmt.Errorf("migrate: %w", err)
+	}
 
 	database := stdlib.OpenDB(*cfg.ConnConfig)
 	defer database.Close()
@@ -82,6 +92,36 @@ func Migrate(ctx context.Context, dsn string, files fs.FS) (uint, error) {
 	}
 }
 
+// ensureDatabase is for a service that is newer than the Postgres volume: the script that
+// creates the databases runs only once, on an empty one.
+func ensureDatabase(ctx context.Context, cfg *pgx.ConnConfig) error {
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err == nil {
+		return conn.Close(ctx)
+	}
+	if !hasCode(err, undefinedDatabase) {
+		return err
+	}
+	admin := cfg.Copy()
+	admin.Database = "postgres"
+	conn, err = pgx.ConnectConfig(ctx, admin)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	_, err = conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{cfg.Database}.Sanitize())
+	// Another copy can get there first.
+	if err != nil && !hasCode(err, duplicateDatabase, uniqueViolation) {
+		return fmt.Errorf("create database %s: %w", cfg.Database, err)
+	}
+	return nil
+}
+
+func hasCode(err error, codes ...string) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && slices.Contains(codes, pgErr.Code)
+}
+
 // CheckSchema fails when the database is missing any of the migrations in files.
 func CheckSchema(ctx context.Context, pool *pgxpool.Pool, files fs.FS) error {
 	src, err := iofs.New(files, ".")
@@ -96,8 +136,7 @@ func CheckSchema(ctx context.Context, pool *pgxpool.Pool, files fs.FS) error {
 	var version uint
 	var dirty bool
 	err = pool.QueryRow(ctx, "SELECT version, dirty FROM schema_migrations").Scan(&version, &dirty)
-	var pgErr *pgconn.PgError
-	missing := errors.Is(err, pgx.ErrNoRows) || errors.As(err, &pgErr) && pgErr.Code == undefinedTable
+	missing := errors.Is(err, pgx.ErrNoRows) || hasCode(err, undefinedTable)
 	switch {
 	case err != nil && !missing:
 		return fmt.Errorf("schema: %w", err)

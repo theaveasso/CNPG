@@ -30,6 +30,13 @@
     {"title": "Notification dead letters", "type": "stat",
      "gridPos": {"x": 18, "y": 9, "w": 6, "h": 8},
      "targets": [{"expr": "sum(notification_dead_letters_total)"}]},
+    {"title": "Webhook attempts, last 5 minutes", "type": "timeseries",
+     "gridPos": {"x": 0, "y": 25, "w": 12, "h": 8},
+     "targets": [{"legendFormat": "{{result}}", "expr":
+      "sum by (result) (increase(webhook_attempts_total[5m]))"}]},
+    {"title": "Webhook lag", "type": "timeseries",
+     "gridPos": {"x": 12, "y": 25, "w": 12, "h": 8}, "fieldConfig": {"defaults": {"unit": "s"}},
+     "targets": [{"legendFormat": "oldest due", "expr": "max(webhook_lag_seconds)"}]},
     {"title": "RPCs per second", "type": "timeseries",
      "gridPos": {"x": 0, "y": 17, "w": 12, "h": 8}, "fieldConfig": {"defaults": {"unit": "reqps"}},
      "targets": [{"legendFormat": "{{service}} {{code}}", "expr":
