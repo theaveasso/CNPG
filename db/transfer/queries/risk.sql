@@ -29,9 +29,13 @@ SELECT EXISTS (
 );
 
 -- name: ListRecent :many
-SELECT id, amount, currency, created_at FROM transfers
-WHERE owner_id = @owner_id AND status <> 'failed' AND refund_of IS NULL
-    AND created_at > now() - make_interval(secs => @window_seconds::float8);
+SELECT t.id, t.amount, t.currency, t.created_at,
+    (t.status <> 'pending' OR d.decision IS NOT NULL)::bool AS checked
+FROM transfers t
+LEFT JOIN risk_decisions d ON d.transfer_id = t.id AND d.decision IN ('allow', 'review', 'deny')
+WHERE t.owner_id = @owner_id AND t.status <> 'failed' AND t.refund_of IS NULL
+    AND d.decision IS DISTINCT FROM 'deny'
+    AND t.created_at > now() - make_interval(secs => @window_seconds::float8);
 
 -- name: ListInReview :many
 SELECT * FROM transfers

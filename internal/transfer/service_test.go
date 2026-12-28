@@ -42,12 +42,13 @@ type fakeHold struct {
 }
 
 type fakeWallet struct {
-	mu        sync.Mutex
-	alice     int64
-	bob       int64
-	bobClosed bool
-	holds     map[string]*fakeHold
-	fault     fault
+	mu         sync.Mutex
+	alice      int64
+	bob        int64
+	bobClosed  bool
+	noReceiver bool
+	holds      map[string]*fakeHold
+	fault      fault
 
 	bobID     uuid.UUID
 	bobWallet string
@@ -69,7 +70,12 @@ func (w *fakeWallet) DescribeWallet(_ context.Context, req *walletv1.DescribeWal
 	resp := &walletv1.DescribeWalletResponse{Wallet: &walletv1.Wallet{
 		Id: req.GetWalletId(), OwnerId: w.bobID.String(), Currency: "USD", CreateTime: timestamppb.New(w.bobSince),
 	}}
-	return resp, w.do("describe", func() error { return nil })
+	return resp, w.do("describe", func() error {
+		if w.noReceiver {
+			return status.Error(codes.InvalidArgument, "no such wallet")
+		}
+		return nil
+	})
 }
 
 func (w *fakeWallet) do(call string, work func() error) error {

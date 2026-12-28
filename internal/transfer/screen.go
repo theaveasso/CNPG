@@ -18,7 +18,7 @@ import (
 
 const codeRiskDeclined = "risk_declined"
 
-// screen decides once, and saves the answer before any money moves. A retry gets the saved one:
+// screen decides once, and saves the answer before we hold any money. A retry gets the saved one:
 // deciding again could refuse a transfer that already has money on hold.
 func (s *Service) screen(ctx context.Context, t Transfer) (risk.Decision, error) {
 	saved, err := s.q.GetScreening(ctx, t.ID)
@@ -117,7 +117,7 @@ func (s *Service) history(ctx context.Context, user uuid.UUID, window time.Durat
 	payments := make([]risk.Payment, len(rows))
 	for i, r := range rows {
 		cents, _ := s.opts.Rates.Cents(r.Amount, r.Currency)
-		payments[i] = risk.Payment{ID: r.ID, Amount: cents, At: r.CreatedAt}
+		payments[i] = risk.Payment{ID: r.ID, Amount: cents, At: r.CreatedAt, Checked: r.Checked}
 	}
 	return payments, nil
 }

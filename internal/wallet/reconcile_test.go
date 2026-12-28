@@ -1,13 +1,18 @@
 package wallet
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -214,4 +219,80 @@ func TestReconcileJobIsRecorded(t *testing.T) {
 	if err != nil || check != "settlement_extra" {
 		t.Errorf("recorded %q, %v; want settlement_extra", check, err)
 	}
+}
+
+func TestMigratingDownKeepsTheBooks(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		refund  bool
+		convert bool
+		stopsAt int
+		want    string
+	}{
+		{"only payments", false, false, 7, ""},
+		{"a refund", true, false, 12, "there are refunds"},
+		{"a conversion", false, true, 8, "some quotes were used"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pool := newEmptyDatabase(t)
+			svc := NewService(NewStore(pool)).WithFX(fxTest)
+			alice, dollars, riel := newTraveller(t, pool, fxTest, 50_000)
+			bob, bobs := newTestWallet(t, svc, 0)
+			paid := uuid.NewString()
+			if _, err := alice.PlaceHold(t.Context(), paid, dollars, usd(300), 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := alice.CaptureHold(t.Context(), paid, bobs); err != nil {
+				t.Fatal(err)
+			}
+			refund := func(amount int64) error {
+				_, err := bob.PlaceRefundHold(t.Context(), uuid.NewString(), bobs, usd(amount), 0, paid)
+				return err
+			}
+			if tt.refund {
+				if err := refund(200); err != nil {
+					t.Fatal(err)
+				}
+			}
+			quote := newQuote(t, alice, QuoteRequest{From: dollars, To: riel, SellAmount: 10_000})
+			if tt.convert {
+				if _, err := alice.Convert(t.Context(), quote); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := migrated(t, pool, func(m *migrate.Migrate) error { return m.Migrate(7) })
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("down: err = %v, want %q", err, tt.want)
+			}
+			err = migrated(t, pool, func(m *migrate.Migrate) error { return errors.Join(m.Force(tt.stopsAt), m.Up()) })
+			if err != nil {
+				t.Fatalf("up again: %v", err)
+			}
+			pool.Reset()
+			checkBooks(t, pool)
+			if tt.refund {
+				if err := refund(200); !errors.Is(err, ErrRefundTooBig) {
+					t.Errorf("200 more of 300: err = %v, want ErrRefundTooBig", err)
+				}
+			}
+		})
+	}
+}
+
+func migrated(t *testing.T, pool *pgxpool.Pool, do func(m *migrate.Migrate) error) error {
+	t.Helper()
+	src, err := iofs.New(db.Migrations("wallet"), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := migrate.NewWithSourceInstance("iofs", src, strings.Replace(pool.Config().ConnString(), "postgres://", "pgx5://", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	return do(m)
 }

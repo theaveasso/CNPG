@@ -51,8 +51,11 @@ func (q *Queries) ClaimTransfer(ctx context.Context, arg ClaimTransferParams) (T
 }
 
 const createTransfer = `-- name: CreateTransfer :exec
-INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context, refund_of)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context, refund_of, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (
+    SELECT clock_timestamp()
+    FROM (SELECT pg_advisory_xact_lock(hashtextextended('transfers of ' || $2::uuid, 0))) AS turn
+))
 ON CONFLICT (owner_id, idempotency_key) DO NOTHING
 `
 
@@ -68,6 +71,8 @@ type CreateTransferParams struct {
 	RefundOf       *uuid.UUID
 }
 
+// One user's transfers take turns, and get their time once they have it. So whoever reads one
+// also sees every earlier one, which counting for the risk limits needs.
 func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) error {
 	_, err := q.db.Exec(ctx, createTransfer,
 		arg.ID,

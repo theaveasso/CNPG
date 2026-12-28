@@ -88,7 +88,7 @@ Our services only talk to each other over mutual TLS: see [Security](#security).
 **Careful with risk**
 - Rules on how often and how much a user sends, large amounts, new wallets and new recipients. A transfer is allowed, refused, or held for a review.
 - Every decision is saved with the rules that fired and the numbers they saw, so a reviewer can see why.
-- A transfer is checked once, however often it's retried, and counts once towards the limits. One that fails doesn't count.
+- A transfer is checked once, however often it's retried, and counts once towards the limits. One that fails doesn't count. Of many sent at once, exactly as many as the limit allows go through.
 - Nobody can review a transfer they send or receive. A review nobody answers expires, and the money goes back.
 
 **Reliable services**
@@ -461,13 +461,15 @@ Someone who owns the database could still rewrite the whole log, or cut off its 
 | `balances` | every 5 minutes | stores every wallet's balance, so reading one adds up only what came later |
 | `retention` | every hour | deletes published events after 7 days, unused quotes a day after they expire, expired idempotency keys, and job history after 90 days. Never the ledger |
 
-The copies of the wallet pick one leader with a Postgres lock, and only the leader runs jobs. If it loses the connection that holds the lock, it stops its job and another copy runs it again. That connection must go straight to Postgres, or through a proxy that doesn't share connections. A job that fails is tried 3 times, a minute apart. If a job was missed, only its latest run is made up. A new database counts as a missed run, so every job runs the first time the wallet starts.
+These are the wallet's. The transfer service has a `retention` job of its own, for its published events and job history.
+
+The copies of a service pick one leader with a Postgres lock, and only the leader runs jobs. If it loses the connection that holds the lock, it stops its job and another copy runs it again. That connection must go straight to Postgres, or through a proxy that doesn't share connections. A job that fails is tried 3 times, a minute apart. If a job was missed, only its latest run is made up. A new database counts as a missed run, so every job runs the first time a service starts.
 
 | Command | What it does |
 |---|---|
-| `make run-job JOB=reconcile` | runs a job now, unless it is already running |
-| `make job-runs` | the last 10 runs of each job, and how each one ended |
-| `make books` | waits for the work in progress, then checks that no transfer is stuck, that every transfer matches its hold in the wallet, and everything `reconcile` checks |
+| `make run-job JOB=reconcile` | runs a job now, unless it is already running. Add `SERVICE=transfer` for the transfer service's |
+| `make job-runs` | the last 10 runs of each job, and how each one ended. `SERVICE=transfer` works here too |
+| `make books` | waits for the work in progress, then checks that no transfer is stuck, that every transfer matches its hold in the wallet, also while it waits for a review, and everything `reconcile` checks |
 | `make reconciliation` | what the last check of the books found |
 | `make trial-balance DAY=2026-01-02` | every ledger account up to the end of a day, as CSV |
 
@@ -499,7 +501,7 @@ provider_ref,reference,amount,currency,paid_at
 pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-01-02T09:29:45Z
 ```
 
-`reference` is our transaction ID, and `amount` is in minor units. A file is for one UTC day, and is saved whole or not at all. Import a day after it has ended: a deposit made after the file was written looks missing. A payment can turn up in a later file, and then it is no longer missing. A file that changes a payment already imported is refused. An empty file needs `DAY`.
+`reference` is our transaction ID, and `amount` is in minor units. A file is for one UTC day, and is saved whole or not at all. Import a day after it has ended: a deposit made after the file was written looks missing. A payment can turn up in a later file, and then it is no longer missing. A second payment for an old deposit is reported with the file it is in. A file that changes a payment already imported is refused. An empty file needs `DAY`.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -507,7 +509,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | `WALLET_RECONCILE_AT` | `2h` | how long after midnight UTC |
 | `WALLET_BALANCES_EVERY` | `5m` | how often to store the balances, at least `1s` |
 | `WALLET_DB_REPORT_CONNS` | `4` | database connections for statements and reports, on top of `WALLET_DB_MAX_CONNS` (`10`) |
-| `WALLET_OUTBOX_RETENTION` | `168h` | how long published events are kept, at least `1h` |
+| `WALLET_OUTBOX_RETENTION`, `TRANSFER_OUTBOX_RETENTION` | `168h` | how long published events are kept, at least `1h` |
 | `GATEWAY_WALLET_HTTP_ADDR` | `localhost:9091` | where the gateway gets statements |
 
 ## See what it's doing

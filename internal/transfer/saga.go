@@ -115,19 +115,27 @@ func (s *Service) move(ctx context.Context, t Transfer, next Status, reason stri
 func (s *Service) step(ctx context.Context, t Transfer) (next Status, reason string, err error) {
 	switch t.Status {
 	case StatusPending:
+		// A copy from before the risk checks can have placed the hold already, so refusing goes
+		// through a release.
 		decision, err := s.screen(ctx, t)
-		if err == nil && decision != risk.Deny {
-			err = s.hold(ctx, t)
+		if reason, refused := refusal(err); refused {
+			return StatusReleasing, reason, nil
 		}
+		if err != nil {
+			return "", "", err
+		}
+		if decision == risk.Deny {
+			return StatusReleasing, codeRiskDeclined, nil
+		}
+
+		err = s.hold(ctx, t)
 		if reason, refused := refusal(err); refused {
 			return StatusFailed, reason, nil
 		}
-		switch {
-		case err != nil:
+		if err != nil {
 			return "", "", err
-		case decision == risk.Deny:
-			return StatusFailed, codeRiskDeclined, nil
-		case decision == risk.Review:
+		}
+		if decision == risk.Review {
 			return StatusInReview, "", nil
 		}
 		return StatusHeld, "", nil
@@ -169,6 +177,9 @@ func (s *Service) capture(ctx context.Context, t Transfer) error {
 
 func (s *Service) release(ctx context.Context, t Transfer) error {
 	_, err := s.wallet.ReleaseHold(ctx, &walletv1.ReleaseHoldRequest{HoldId: t.ID.String()})
+	if status.Code(err) == codes.NotFound {
+		return nil // refused before there was a hold
+	}
 	return err
 }
 

@@ -132,6 +132,12 @@ func TestEverything(t *testing.T) {
 		}
 		return nil
 	})
+	eventually(t, 30*time.Second, "the transfer service's own job", func() error {
+		if n, err := queryDB(t, "transfer", `SELECT count(*) FROM job_runs WHERE job = 'retention' AND status = 'succeeded'`); err != nil || n == 0 {
+			return fmt.Errorf("%d runs, %w", n, err)
+		}
+		return nil
+	})
 	if out := s.run(t, "books", "-wait", "30s"); !strings.Contains(out, "2 transfers match the money they moved") {
 		t.Errorf("the books: %s", out)
 	}

@@ -3,12 +3,19 @@ package transfer
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/golang-migrate/migrate/v4"
+	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
+	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/idempotency"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/transfer/transferevents"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -227,4 +234,57 @@ func TestRefundOfAnOldTransfer(t *testing.T) {
 		t.Errorf("receiver: %v", err)
 	}
 	w.want(t, 1000, 0)
+}
+
+func TestMigratingDownKeepsRefunds(t *testing.T) {
+	t.Parallel()
+	admin := newTestPool(t)
+	name := "test_" + uuid.NewString()
+	exec(t, admin, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
+	c := admin.Config().ConnConfig
+	url := fmt.Sprintf("%s:%s@%s:%d/%s?sslmode=disable", c.User, c.Password, c.Host, c.Port, name)
+	pool, err := postgres.Open(t.Context(), postgres.Options{URL: "postgres://" + url, MaxConns: 5, Migrations: db.Migrations("transfer"), Migrate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	migrated := func(do func(m *migrate.Migrate) error) error {
+		t.Helper()
+		src, err := iofs.New(db.Migrations("transfer"), ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := migrate.NewWithSourceInstance("iofs", src, "pgx5://"+url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		return do(m)
+	}
+
+	w := newFakeWallet(1000)
+	svc := NewService(pool, w, newSigner(t), testOptions(t))
+	paid, err := svc.Create(t.Context(), uuid.New(), "pay", newRequest(300))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrated(func(m *migrate.Migrate) error { return errors.Join(m.Migrate(3), m.Up()) }); err != nil {
+		t.Fatalf("down and up without refunds: %v", err)
+	}
+	pool.Reset()
+
+	amount := int64(200)
+	if _, err := svc.Refund(t.Context(), w.bobID, "r1", paid.ID.String(), &amount); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrated(func(m *migrate.Migrate) error { return m.Migrate(3) }); err == nil || !strings.Contains(err.Error(), "there are refunds") {
+		t.Fatalf("down with a refund: err = %v, want it refused", err)
+	}
+	if err := migrated(func(m *migrate.Migrate) error { return errors.Join(m.Force(6), m.Up()) }); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	pool.Reset()
+	if _, err := svc.Refund(t.Context(), w.bobID, "r2", paid.ID.String(), &amount); !errors.Is(err, ErrRefundTooBig) {
+		t.Errorf("200 more of 300: err = %v, want ErrRefundTooBig", err)
+	}
 }

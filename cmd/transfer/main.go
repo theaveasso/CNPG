@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/theaveasso/cnpg/internal/platform/grpcx"
 	"github.com/theaveasso/cnpg/internal/platform/health"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/jobs"
 	"github.com/theaveasso/cnpg/internal/platform/logging"
 	"github.com/theaveasso/cnpg/internal/platform/mtls"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
@@ -45,6 +47,7 @@ const (
 var version = "dev"
 
 func main() {
+	job := flag.String("run-job", "", "run a job now, only retention so far, and exit")
 	cli.Main(cli.Service{
 		Name:        "transfer",
 		Version:     version,
@@ -52,7 +55,12 @@ func main() {
 		DatabaseURL: databaseURL,
 		Migrations:  db.Migrations("transfer"),
 		AuditLog:    true,
-		Run:         run,
+		Run: func() error {
+			if *job != "" {
+				return runJob(os.Stdout, *job)
+			}
+			return run()
+		},
 	})
 }
 
@@ -152,7 +160,14 @@ func run() error {
 	var work sync.WaitGroup
 	work.Go(func() { svc.Recover(workCtx) })
 	work.Go(func() { outbox.NewRelay(pool, js, logger).Run(workCtx) })
+
+	// Only the leader runs the jobs, as in the wallet.
+	runner := jobs.NewRunner(pool, logger, transferJobs(pool, cfg.OutboxRetention)...)
+	runner.RegisterMetrics()
+	jobsCtx, stopJobs := context.WithCancel(ctx)
+	work.Go(func() { jobs.NewElector(pool, "transfer", logger).Run(jobsCtx, runner.Run) })
 	defer func() {
+		stopJobs()
 		stopWork()
 		work.Wait()
 	}()

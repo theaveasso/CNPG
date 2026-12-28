@@ -192,6 +192,7 @@ services:
       TRANSFER_NATS_URL: nats://nats:4222
       TRANSFER_REDIS_URL: redis://redis:6379/0
       TRANSFER_RISK_MAX_COUNT: ${TRANSFER_RISK_MAX_COUNT:-}
+      TRANSFER_OUTBOX_RETENTION: ${TRANSFER_OUTBOX_RETENTION:-}
       TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       TRANSFER_PRIVATE_KEY_FILE: /run/secrets/transfer_private_key
     secrets: [auth_public_key, transfer_private_key]

@@ -1,10 +1,12 @@
 package risk
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,16 +41,29 @@ type Recent struct {
 
 // A Payment is one transfer in a user's history. Amount is US cents.
 type Payment struct {
-	ID     uuid.UUID
-	Amount int64
-	At     time.Time
+	ID      uuid.UUID
+	Amount  int64
+	At      time.Time
+	Checked bool // its own check is over, and let it through
 }
 
-// History returns what a user sent in the last window, from the database, without failed transfers.
+func (p Payment) after(q Payment) bool {
+	if !p.At.Equal(q.At) {
+		return p.At.After(q.At)
+	}
+	return bytes.Compare(p.ID[:], q.ID[:]) > 0
+}
+
+// History returns what a user sent in the last window, from the database, without transfers that
+// failed or were denied. A user's payments must show up there in the order of At.
 type History func(ctx context.Context, user uuid.UUID, window time.Duration) ([]Payment, error)
 
 // Velocity counts in Redis, so concurrent transfers on every instance see each other. Postgres has
 // the truth: it fills Redis when a user isn't there, and does the counting while Redis is down.
+//
+// A payment counts itself and the ones in front of it, never the ones behind it, so of a burst
+// exactly the limit goes through. In front is whoever was checked first. Postgres can't see a check
+// that isn't saved yet, so there the ones created earlier are in front too.
 type Velocity struct {
 	rdb          *redis.Client
 	history      History
@@ -61,7 +76,7 @@ func NewVelocity(rdb *redis.Client, l Limits, history History) *Velocity {
 	return &Velocity{rdb: rdb, history: history, countWindow: l.CountWindow, amountWindow: l.AmountWindow, ttl: cacheTTL}
 }
 
-// Record adds p to what user sent, once however often it is called, and returns the total with p in it.
+// Record adds p to what user sent, once however often it is called, and returns the total up to p.
 // p must be in the database already.
 func (v *Velocity) Record(ctx context.Context, user uuid.UUID, p Payment) (Recent, error) {
 	recent, found, redisErr := v.run(ctx, user, false, p)
@@ -73,13 +88,16 @@ func (v *Velocity) Record(ctx context.Context, user uuid.UUID, p Payment) (Recen
 		return Recent{}, fmt.Errorf("velocity of %s: %w", user, err)
 	}
 	if redisErr == nil {
-		if recent, _, redisErr = v.run(ctx, user, true, append(past, p)...); redisErr == nil {
+		// The ones still waiting for their check add themselves when it is their turn.
+		checked := slices.DeleteFunc(slices.Clone(past), func(q Payment) bool { return !q.Checked })
+		if recent, _, redisErr = v.run(ctx, user, true, append(checked, p)...); redisErr == nil {
 			return recent, nil
 		}
 	}
 	slog.WarnContext(ctx, "velocity: redis unavailable, counted in postgres", "err", redisErr)
 	velocityFallbacks.Inc()
-	return v.count(past), nil
+	behind := func(q Payment) bool { return !q.Checked && q.after(p) }
+	return v.count(slices.DeleteFunc(past, behind)), nil
 }
 
 // Recent reads a user's total from the database, and adds nothing.

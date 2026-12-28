@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/csv"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 func TestStatementAddsUp(t *testing.T) {
@@ -98,6 +100,54 @@ func TestStatementOverManyPages(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d connections still in use", pool.Stat().AcquiredConns())
 		}
+	}
+}
+
+func TestReportsHaveTheirOwnConnections(t *testing.T) {
+	t.Parallel()
+	reports := newEmptyDatabase(t)
+	alice, dollars := newTestWallet(t, NewService(NewStore(reports)), 500)
+	acc, err := alice.Wallet(t.Context(), dollars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payments, err := postgres.NewPool(t.Context(), reports.Config().ConnString(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(payments.Close)
+	busy, err := payments.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Release()
+
+	store := NewStore(payments).ReportsOn(reports)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	for name, report := range map[string]func(ctx context.Context) error{
+		"statement": func(ctx context.Context) error {
+			for _, err := range store.Statement(ctx, acc, today, today.AddDate(0, 0, 2)) {
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		"trial balance": func(ctx context.Context) error { return store.WriteTrialBalance(ctx, io.Discard, today) },
+		"reconcile": func(ctx context.Context) error {
+			_, err := store.Reconcile(ctx)
+			return err
+		},
+		"reconcile job": func(ctx context.Context) error {
+			_, err := store.RunReconciliation(ctx)
+			return err
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		if err := report(ctx); err != nil {
+			t.Errorf("%s, while payments use every other connection: %v", name, err)
+		}
+		cancel()
 	}
 }
 

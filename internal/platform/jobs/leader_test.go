@@ -126,3 +126,18 @@ func TestLostConnectionStopsJob(t *testing.T) {
 		})
 	}
 }
+
+func TestLockIsDroppedSoonAfterAComputerDisappears(t *testing.T) {
+	t.Parallel()
+	s, err := openSession(t.Context(), newTestPool(t), checkInterval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.close(context.Background())
+	for setting, want := range map[string]string{"tcp_keepalives_idle": "10", "tcp_keepalives_interval": "5", "tcp_keepalives_count": "3"} {
+		var got string
+		if err := s.conn.QueryRow(t.Context(), "SHOW "+setting).Scan(&got); err != nil || got != want {
+			t.Errorf("%s = %q, %v; want %s", setting, got, err, want)
+		}
+	}
+}

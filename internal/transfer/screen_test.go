@@ -6,12 +6,17 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/transfer/risk"
+	"github.com/theaveasso/cnpg/internal/transfer/transferdb"
+	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+const noRedis = "redis://127.0.0.1:1"
 
 func screening(t *testing.T, svc *Service, id uuid.UUID) (decision string, findings []risk.Finding, signals risk.Signals) {
 	t.Helper()
@@ -42,7 +47,7 @@ func TestDenied(t *testing.T) {
 		source string
 	}{
 		{"counted in redis", redisURL, risk.FromRedis},
-		{"redis is down, counted in postgres", "redis://127.0.0.1:1", risk.FromPostgres},
+		{"redis is down, counted in postgres", noRedis, risk.FromPostgres},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -124,29 +129,134 @@ func TestRetryIsScreenedOnce(t *testing.T) {
 func TestVelocityLimitConcurrent(t *testing.T) {
 	t.Parallel()
 	pool := newTestPool(t)
-	for _, url := range []string{redisURL, "redis://127.0.0.1:1"} {
-		w := newFakeWallet(10_000)
+	tests := []struct {
+		name   string
+		redis  string
+		before int
+		burst  int
+		wantOK int
+	}{
+		{"redis, at the limit", redisURL, 0, 10, 10},
+		{"redis, one over", redisURL, 0, 11, 10},
+		{"redis, far over", redisURL, 0, 25, 10},
+		{"redis knows the user", redisURL, 1, 15, 9},
+		{"postgres, at the limit", noRedis, 0, 10, 10},
+		{"postgres, one over", noRedis, 0, 11, 10},
+		{"postgres, far over", noRedis, 0, 25, 10},
+		{"postgres, after an earlier one", noRedis, 1, 15, 9},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newFakeWallet(10_000)
+			opts := testOptions(t)
+			opts.Redis = newTestRedis(t, tt.redis)
+			opts.Limits.MaxCount = 10
+			svc := NewService(pool, w, newSigner(t), opts)
+			owner, req := uuid.New(), newRequest(100)
+			for i := range tt.before {
+				if _, err := svc.Create(t.Context(), owner, fmt.Sprint("before-", i), req); err != nil {
+					t.Fatalf("create: %v", err)
+				}
+			}
+
+			warm(t, pool)
+			got := createAtOnce(t, svc, owner, tt.burst, req)
+			if got[StatusCompleted] != tt.wantOK || got[StatusFailed] != tt.burst-tt.wantOK {
+				t.Errorf("%d at once: %v, want %d completed and the rest failed", tt.burst, got, tt.wantOK)
+			}
+			paid := int64(100 * (tt.before + tt.wantOK))
+			w.want(t, 10_000-paid, paid)
+		})
+	}
+}
+
+func TestAmountLimitConcurrent(t *testing.T) {
+	t.Parallel()
+	pool := newTestPool(t)
+	for _, url := range []string{redisURL, noRedis} {
+		w := newFakeWallet(1_000_000)
 		opts := testOptions(t)
 		opts.Redis = newTestRedis(t, url)
-		opts.Limits.MaxCount = 3
 		svc := NewService(pool, w, newSigner(t), opts)
-		owner, req := uuid.New(), newRequest(100)
+		owner, req := uuid.New(), newRequest(25_000)
+		if _, err := svc.Create(t.Context(), owner, "first", req); err != nil {
+			t.Fatalf("create: %v", err)
+		}
 
+		req.Amount = 70_000
 		warm(t, pool)
-		var wg sync.WaitGroup
-		for i := range 12 {
-			wg.Go(func() {
-				if _, err := svc.Create(context.WithoutCancel(t.Context()), owner, fmt.Sprint("key-", i), req); err != nil {
-					t.Errorf("create: %v", err)
-				}
-			})
+		got := createAtOnce(t, svc, owner, 3, req)
+		if got[StatusCompleted] != 2 || got[StatusInReview] != 1 {
+			t.Errorf("%s: 250 dollars, then 3 times 700 at once: %v, want 2 completed and 1 in review", url, got)
 		}
-		wg.Wait()
-		if w.bob > 300 {
-			t.Errorf("%d got through, want at most 300", w.bob)
+	}
+}
+
+func createAtOnce(t *testing.T, svc *Service, owner uuid.UUID, n int, req Request) map[Status]int {
+	t.Helper()
+	var mu sync.Mutex
+	got := map[Status]int{}
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			tr, err := svc.Create(context.WithoutCancel(t.Context()), owner, fmt.Sprint("key-", i), req)
+			if err != nil {
+				t.Errorf("create: %v", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			got[tr.Status]++
+		})
+	}
+	wg.Wait()
+	return got
+}
+
+func TestTransfersOfOneUserTakeTurns(t *testing.T) {
+	t.Parallel()
+	pool := newTestPool(t)
+	svc := NewService(pool, newFakeWallet(1000), newSigner(t), testOptions(t))
+	owner := uuid.New()
+	forget(t, pool, owner)
+	params := func(owner uuid.UUID, key string) transferdb.CreateTransferParams {
+		return transferdb.CreateTransferParams{
+			ID: uuid.New(), OwnerID: owner, IdempotencyKey: key, FromWalletID: uuid.New(), ToWalletID: uuid.New(),
+			Amount: 100, Currency: "USD", TraceContext: propagation.MapCarrier{},
 		}
-		if w.alice+w.bob != 10_000 {
-			t.Errorf("alice = %d, bob = %d, some money is missing", w.alice, w.bob)
-		}
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if err := svc.q.WithTx(tx).CreateTransfer(t.Context(), params(owner, "first")); err != nil {
+		t.Fatal(err)
+	}
+
+	other := uuid.New()
+	forget(t, pool, other)
+	if err := svc.q.CreateTransfer(t.Context(), params(other, "first")); err != nil {
+		t.Fatalf("another user: %v", err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- svc.q.CreateTransfer(t.Context(), params(owner, "second")) }()
+	select {
+	case err := <-second:
+		t.Fatalf("the second transfer didn't wait for the first: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	var committing time.Time
+	if err := tx.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&committing); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	tr, err := svc.q.GetTransferByKey(t.Context(), transferdb.GetTransferByKeyParams{OwnerID: owner, IdempotencyKey: "second"})
+	if err != nil || tr.CreatedAt.Before(committing) {
+		t.Errorf("the second was created at %s, %v; want after %s, when the first was saved", tr.CreatedAt, err, committing)
 	}
 }

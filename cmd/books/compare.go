@@ -95,6 +95,7 @@ type move struct {
 
 const (
 	transfersSQL = `SELECT id, status::text, amount, currency, from_wallet_id, to_wallet_id FROM transfers WHERE created_at > $1 ORDER BY id`
+	inReviewSQL  = `SELECT EXISTS (SELECT 1 FROM transfers WHERE id = $1 AND status = 'in_review')`
 	holdsSQL     = `SELECT id, status::text, amount, currency, wallet_id, settled_to FROM holds WHERE created_at > $1 ORDER BY id`
 )
 
@@ -110,11 +111,35 @@ func compare(ctx context.Context, wallets, transfers *pgxpool.Pool, after time.T
 	if err != nil {
 		return 0, err
 	}
-	return merge(ctx, transfers, transfersSQL, wallets, holdsSQL, after, func(transfer, hold *move) {
-		if what := mismatch(transfer, hold); what != "" {
+	type doubt struct {
+		what string
+		id   uuid.UUID
+	}
+	var reviews []doubt
+	n, err := merge(ctx, transfers, transfersSQL, wallets, holdsSQL, after, func(transfer, hold *move) {
+		what := mismatch(transfer, hold)
+		switch {
+		case what == "":
+		case transfer.status == "in_review":
+			reviews = append(reviews, doubt{what, transfer.id})
+		default:
 			found(what, transfer.id.String())
 		}
 	})
+	if err != nil {
+		return n, err
+	}
+	// A review can end between the two reads. Its transfer moves on before its hold does.
+	for _, d := range reviews {
+		var waiting bool
+		if err := transfers.QueryRow(ctx, inReviewSQL, d.id).Scan(&waiting); err != nil {
+			return n, err
+		}
+		if waiting {
+			found(d.what, d.id.String())
+		}
+	}
+	return n, nil
 }
 
 func mismatch(transfer, hold *move) string {
@@ -131,6 +156,13 @@ func mismatch(transfer, hold *move) string {
 	case "failed":
 		if hold != nil && hold.status != "released" {
 			return "failed transfer with a hold that is " + hold.status
+		}
+	case "in_review":
+		switch {
+		case hold == nil:
+			return "transfer in review with no money on hold"
+		case hold.status != "held":
+			return "transfer in review with a hold that is " + hold.status
 		}
 	}
 	return ""

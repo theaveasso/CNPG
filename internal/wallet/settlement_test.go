@@ -123,6 +123,38 @@ func TestImportSettlement(t *testing.T) {
 	}
 }
 
+func TestImportSettlementPaidAgainLater(t *testing.T) {
+	t.Parallel()
+	pool := newEmptyDatabase(t)
+	store := NewStore(pool)
+	alice, dollars := newTestWallet(t, NewService(store), 0)
+	twice := depositOn(t, pool, alice, dollars, 500, "2026-03-01T10:00:00Z")
+	parts := depositOn(t, pool, alice, dollars, 700, "2026-03-01T11:00:00Z")
+
+	first := importFile(t, store, "2026-03-01",
+		"pay_1,"+twice+",500,USD,2026-03-01T10:00:01Z", "pay_2,"+parts+",300,USD,2026-03-01T11:00:01Z")
+	if got, want := found(first.Reconciliation), "settlement_different "+parts+" USD 700 300"; first.Matched != 1 || !slices.Equal(got, []string{want}) {
+		t.Errorf("first day: %d matched, found %q; want 1 and %q", first.Matched, got, want)
+	}
+
+	again := []string{"pay_3," + twice + ",500,USD,2026-03-02T10:00:01Z", "pay_4," + parts + ",400,USD,2026-03-02T11:00:01Z"}
+	want := []string{"settlement_different " + twice + " USD 500 1000"}
+	for i := range 2 {
+		s := importFile(t, store, "2026-03-02", again...)
+		if got := found(s.Reconciliation); s.Matched != 1 || s.Found != 1 || !slices.Equal(got, want) {
+			t.Errorf("next day, import %d: %d matched, %d found %q; want 1 matched and %q", i+1, s.Matched, s.Found, got, want)
+		}
+	}
+	var problems string
+	err := pool.QueryRow(t.Context(), `SELECT details->>'problems' FROM audit_log WHERE target = 'settlement:2026-03-02'`).Scan(&problems)
+	if err != nil || problems != "1" {
+		t.Errorf("the audit log says %q problems, %v; want 1", problems, err)
+	}
+	if s := importFile(t, store, "2026-03-03"); s.Matched != 0 || s.Found != 0 {
+		t.Errorf("a day that has nothing to do with it: %+v", s)
+	}
+}
+
 func TestMissingPaymentHasTwoDays(t *testing.T) {
 	t.Parallel()
 	pool := newEmptyDatabase(t)

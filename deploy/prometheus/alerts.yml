@@ -89,7 +89,7 @@ groups:
       - alert: JobFailed
         expr: sum by (service, name) (increase(job_runs_total{status="failed"}[15m])) > 0
         annotations:
-          summary: "{{ $labels.service }}: the {{ $labels.name }} job failed, see make job-runs"
+          summary: "{{ $labels.service }}: the {{ $labels.name }} job failed, see make job-runs SERVICE={{ $labels.service }}"
 
       - alert: JobOverdue
         expr: max by (service, name) (job_overdue_seconds) > 3600

@@ -85,6 +85,13 @@ func TestCheck(t *testing.T) {
 	if _, err := svc.ReleaseHold(t.Context(), given); err != nil {
 		t.Fatal(err)
 	}
+	const (
+		review = `UPDATE transfers SET status = 'in_review', failure_code = '', review_expires_at = now() + interval '1 hour' WHERE id = $1`
+		fail   = `UPDATE transfers SET status = 'failed', failure_code = 'x', review_expires_at = NULL WHERE id = $1`
+	)
+	waiting := transfer("failed", "x", 10)
+	hold(waiting, 10)
+	exec(transfers, review, waiting)
 	exec(wallets, `UPDATE outbox SET published_at = now()`)
 
 	tests := []struct {
@@ -118,6 +125,14 @@ func TestCheck(t *testing.T) {
 				exec(transfers, `UPDATE transfers SET status = 'completed', failure_code = '' WHERE id = $1`, paid)
 			}, paid
 		}, "failed transfer with a hold that is captured: "},
+		{"in review, with nothing on hold", func() (func(), string) {
+			exec(transfers, review, refused)
+			return func() { exec(transfers, fail, refused) }, refused
+		}, "transfer in review with no money on hold: "},
+		{"in review, and the money went back", func() (func(), string) {
+			exec(transfers, review, given)
+			return func() { exec(transfers, fail, given) }, given
+		}, "transfer in review with a hold that is released: "},
 		{"a stored balance that is off", func() (func(), string) {
 			if _, err := wallet.NewStore(wallets).SnapshotBalances(t.Context()); err != nil {
 				t.Fatal(err)
@@ -145,7 +160,7 @@ func TestCheck(t *testing.T) {
 		err := check(t.Context(), &out, wallets, transfers, 0, time.Time{})
 		undo()
 		if tt.want == "" {
-			if err != nil || !strings.Contains(out.String(), "3 transfers match") {
+			if err != nil || !strings.Contains(out.String(), "4 transfers match") {
 				t.Errorf("%s: %v\n%s", tt.name, err, &out)
 			}
 			continue

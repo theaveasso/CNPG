@@ -1,6 +1,11 @@
 -- name: CreateTransfer :exec
-INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context, refund_of)
-VALUES (@id, @owner_id, @idempotency_key, @from_wallet_id, @to_wallet_id, @amount, @currency, @trace_context, @refund_of)
+-- One user's transfers take turns, and get their time once they have it. So whoever reads one
+-- also sees every earlier one, which counting for the risk limits needs.
+INSERT INTO transfers (id, owner_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, trace_context, refund_of, created_at)
+VALUES (@id, @owner_id, @idempotency_key, @from_wallet_id, @to_wallet_id, @amount, @currency, @trace_context, @refund_of, (
+    SELECT clock_timestamp()
+    FROM (SELECT pg_advisory_xact_lock(hashtextextended('transfers of ' || @owner_id::uuid, 0))) AS turn
+))
 ON CONFLICT (owner_id, idempotency_key) DO NOTHING;
 
 -- name: GetTransferByKey :one

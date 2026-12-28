@@ -100,10 +100,14 @@ tests:
       - {series: 'reconciliation_discrepancies{service="wallet",instance="a"}', values: '0x30 2x30'}
       - {series: 'reconciliation_discrepancies{service="wallet",instance="b"}', values: '0x30 2x30'}
       - {series: 'job_runs_total{service="wallet",name="reconcile",status="failed"}', values: '0x30 1x30'}
+      - {series: 'job_runs_total{service="wallet",name="retention",status="failed"}', values: '0x60'}
+      - {series: 'job_runs_total{service="transfer",name="retention",status="failed"}', values: '0x30 1x30'}
       - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet",instance="a"}', values: '1209900x60'}
       - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet",instance="b"}', values: '9999999x60'}
       - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0+10x60'}
       - {series: 'job_overdue_seconds{service="wallet",name="reconcile"}', values: '0x15 3700+15x45'}
+      - {series: 'job_overdue_seconds{service="wallet",name="retention"}', values: '0x60'}
+      - {series: 'job_overdue_seconds{service="transfer",name="retention"}', values: '0x15 3700+15x45'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '0x30 1x30'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '0x30 1x30'}
       - {series: 'risk_velocity_fallbacks_total{service="transfer"}', values: '0+1x60'}
@@ -167,13 +171,17 @@ tests:
         alertname: JobFailed
         exp_alerts:
           - exp_labels: {service: wallet, name: reconcile}
-            exp_annotations: {summary: "wallet: the reconcile job failed, see make job-runs"}
+            exp_annotations: {summary: "wallet: the reconcile job failed, see make job-runs SERVICE=wallet"}
+          - exp_labels: {service: transfer, name: retention}
+            exp_annotations: {summary: "transfer: the retention job failed, see make job-runs SERVICE=transfer"}
       - {eval_time: 8m, alertname: JobOverdue}
       - eval_time: 10m
         alertname: JobOverdue
         exp_alerts:
           - exp_labels: {service: wallet, name: reconcile}
             exp_annotations: {summary: "wallet: the reconcile job is 1h 7m 40s late"}
+          - exp_labels: {service: transfer, name: retention}
+            exp_annotations: {summary: "transfer: the retention job is 1h 7m 40s late"}
       - {eval_time: 5m, alertname: CertificateExpiresSoon}
       - eval_time: 11m
         alertname: CertificateExpiresSoon

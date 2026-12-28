@@ -189,9 +189,13 @@ func (q *Queries) ListInReview(ctx context.Context, pageSize int32) ([]Transfer,
 }
 
 const listRecent = `-- name: ListRecent :many
-SELECT id, amount, currency, created_at FROM transfers
-WHERE owner_id = $1 AND status <> 'failed' AND refund_of IS NULL
-    AND created_at > now() - make_interval(secs => $2::float8)
+SELECT t.id, t.amount, t.currency, t.created_at,
+    (t.status <> 'pending' OR d.decision IS NOT NULL)::bool AS checked
+FROM transfers t
+LEFT JOIN risk_decisions d ON d.transfer_id = t.id AND d.decision IN ('allow', 'review', 'deny')
+WHERE t.owner_id = $1 AND t.status <> 'failed' AND t.refund_of IS NULL
+    AND d.decision IS DISTINCT FROM 'deny'
+    AND t.created_at > now() - make_interval(secs => $2::float8)
 `
 
 type ListRecentParams struct {
@@ -204,6 +208,7 @@ type ListRecentRow struct {
 	Amount    int64
 	Currency  string
 	CreatedAt time.Time
+	Checked   bool
 }
 
 func (q *Queries) ListRecent(ctx context.Context, arg ListRecentParams) ([]ListRecentRow, error) {
@@ -220,6 +225,7 @@ func (q *Queries) ListRecent(ctx context.Context, arg ListRecentParams) ([]ListR
 			&i.Amount,
 			&i.Currency,
 			&i.CreatedAt,
+			&i.Checked,
 		); err != nil {
 			return nil, err
 		}

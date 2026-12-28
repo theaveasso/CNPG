@@ -43,14 +43,15 @@ WITH ours AS (
 ), theirs AS (
 	SELECT reference, currency, sum(amount)::bigint AS amount,
 		min((paid_at AT TIME ZONE 'UTC')::date) AS day,
-		string_agg(provider_ref, ' ' ORDER BY provider_ref) AS provider_refs
+		string_agg(provider_ref, ' ' ORDER BY provider_ref) AS provider_refs,
+		array_agg(provider_ref) AS payments
 	FROM settlement_lines
 	GROUP BY reference, currency, CASE WHEN reference = '' THEN provider_ref END
 ), covered AS (
 	SELECT day, max(imported_at) AS until FROM settlement_files GROUP BY day
 ), pairs AS (
 	SELECT reference, currency, ours.amount AS our_amount, theirs.amount AS their_amount,
-		ours.created_at, ours.day AS our_day, theirs.day AS their_day, provider_refs,
+		ours.created_at, ours.day AS our_day, theirs.day AS their_day, provider_refs, payments,
 		count(ours.amount) OVER w AS our_count, count(theirs.amount) OVER w AS their_count
 	FROM ours FULL JOIN theirs USING (reference, currency)
 	WINDOW w AS (PARTITION BY reference)
@@ -63,7 +64,7 @@ WITH ours AS (
 		END AS result,
 		CASE WHEN our_count = 0 THEN provider_refs ELSE reference END AS ref,
 		currency, coalesce(our_amount, 0) AS expected, coalesce(their_amount, 0) AS actual,
-		created_at, our_day, their_day
+		created_at, our_day, their_day, payments
 	FROM pairs
 	LEFT JOIN covered ON covered.day = our_day
 	WHERE their_count > 0 OR created_at < covered.until
@@ -92,27 +93,35 @@ type Settlement struct {
 	Reconciliation
 }
 
-// ImportSettlement saves what the provider collected on one day, and compares that day with
-// our deposits. day is only needed for a file with no payments. A file is saved whole or not
-// at all, and the same one again changes nothing.
+// inFile is every result of the file's day, and of the payments in it: a second payment for an
+// earlier day's deposit belongs to that day.
+const inFile = `(our_day = $1 OR their_day = $1 OR payments && $2::text[])`
+
+// ImportSettlement saves what the provider collected on one day, and compares that day and
+// those payments with our deposits. day is only needed for a file with no payments. A file is
+// saved whole or not at all, and the same one again changes nothing.
 func (s *Store) ImportSettlement(ctx context.Context, r io.Reader, name string, day time.Time) (Settlement, error) {
 	f, err := parseSettlement(r, name, day)
 	if err != nil {
 		return Settlement{}, fmt.Errorf("%s: %w", name, err)
 	}
 	out := Settlement{Day: f.day, Lines: len(f.lines)}
+	payments := make([]string, len(f.lines))
+	for i, l := range f.lines {
+		payments[i] = l.providerRef
+	}
 	err = s.inPgxTx(ctx, func(tx pgx.Tx) error {
 		if out.Repeated, err = saveSettlement(ctx, tx, f); err != nil {
 			return err
 		}
 		out.Discrepancies, out.Found, err = findDiscrepancies(ctx, tx, settlementSQL+`
 			SELECT result, ref, currency, expected, actual FROM settlement
-			WHERE result <> 'matched' AND (our_day = $1 OR their_day = $1)`, f.day)
+			WHERE result <> 'matched' AND `+inFile, f.day, payments)
 		if err != nil {
 			return fmt.Errorf("compare: %w", err)
 		}
 		err = tx.QueryRow(ctx, settlementSQL+`
-			SELECT count(*) FROM settlement WHERE result = 'matched' AND (our_day = $1 OR their_day = $1)`, f.day).Scan(&out.Matched)
+			SELECT count(*) FROM settlement WHERE result = 'matched' AND `+inFile, f.day, payments).Scan(&out.Matched)
 		if err != nil || out.Repeated {
 			return err
 		}

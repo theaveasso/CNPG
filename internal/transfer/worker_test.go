@@ -105,6 +105,63 @@ func TestRecover(t *testing.T) {
 	}
 }
 
+func TestRecoverHoldFromBeforeRiskChecks(t *testing.T) {
+	pool := newTestPool(t)
+	tests := []struct {
+		name       string
+		noReceiver bool
+		maxCount   int
+		release    string
+		status     Status
+		code       string
+		alice      int64
+		bob        int64
+	}{
+		{"allowed", false, 2, "", StatusCompleted, "", 600, 400},
+		{"declined", false, 1, "", StatusFailed, codeRiskDeclined, 900, 100},
+		{"unknown receiver", true, 2, "", StatusFailed, "invalid_wallet", 900, 100},
+		{"declined, and the release fails once", false, 1, "release", StatusFailed, codeRiskDeclined, 900, 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := newFakeWallet(1000)
+			opts := testOptions(t)
+			opts.Limits.MaxCount = tt.maxCount
+			svc := NewService(pool, w, newSigner(t), opts)
+			owner, req := uuid.New(), newRequest(100)
+			forget(t, pool, owner)
+			if _, err := svc.Create(t.Context(), owner, "first", req); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+
+			id := uuid.New()
+			err := svc.q.CreateTransfer(t.Context(), transferdb.CreateTransferParams{
+				ID: id, OwnerID: owner, IdempotencyKey: "key-1", Amount: 300, Currency: "USD", TraceContext: propagation.MapCarrier{},
+				FromWalletID: uuid.MustParse(req.From), ToWalletID: uuid.MustParse(req.To),
+			})
+			if err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			if err := svc.hold(t.Context(), getTransfer(t, svc, owner)); err != nil {
+				t.Fatalf("hold: %v", err)
+			}
+			w.want(t, 600, 100)
+			w.noReceiver = tt.noReceiver
+			for _, call := range []string{tt.release, ""} {
+				w.fault = fault{call, false}
+				exec(t, pool, `UPDATE transfers SET locked_until = now() - interval '1 hour' WHERE id = $1`, id)
+				if err := svc.recoverBatch(t.Context()); err != nil {
+					t.Fatalf("recover: %v", err)
+				}
+			}
+			if tr := getTransfer(t, svc, owner); tr.Status != tt.status || tr.FailureCode != tt.code {
+				t.Errorf("transfer is %s %q, want %s %q", tr.Status, tr.FailureCode, tt.status, tt.code)
+			}
+			w.want(t, tt.alice, tt.bob)
+		})
+	}
+}
+
 func TestRecoverManyAtOnce(t *testing.T) {
 	pool := newTestPool(t)
 	const transfers = 2*recoverBatch + 5

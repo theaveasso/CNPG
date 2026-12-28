@@ -101,6 +101,7 @@ sql:
         go:
           package: transferdb
           out: internal/transfer/transferdb
+          omit_unused_structs: true
           sql_package: pgx/v5
           overrides: *overrides
 

@@ -32,6 +32,7 @@ type Config struct {
 	Limits          risk.Limits
 	Rates           risk.Rates
 	ReviewTimeout   time.Duration // then a transfer in review fails
+	OutboxRetention time.Duration
 }
 
 func loadConfig(env *config.Env) (Config, error) {
@@ -64,6 +65,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		},
 		Rates:         config.Parse(env, "TRANSFER_RISK_USD_RATES", risk.DefaultRates(), risk.ParseRates),
 		ReviewTimeout: env.Duration("TRANSFER_REVIEW_TIMEOUT", 24*time.Hour),
+
+		OutboxRetention: outboxRetention(env),
 	}
 
 	c.MigrateOnStart = env.Bool("MIGRATE_ON_START", c.Env == "dev")
@@ -85,6 +88,14 @@ func loadConfig(env *config.Env) (Config, error) {
 	}
 	env.Retired("TRANSFER_REVIEWERS", "make grant-role ROLE=reviewer EMAIL=...")
 	return c, env.Err()
+}
+
+func outboxRetention(env *config.Env) time.Duration {
+	keep := env.Duration("TRANSFER_OUTBOX_RETENTION", 7*24*time.Hour)
+	if keep < time.Hour {
+		env.Invalid("TRANSFER_OUTBOX_RETENTION", "must be at least 1h")
+	}
+	return keep
 }
 
 func databaseURL(env *config.Env) string {

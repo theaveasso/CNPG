@@ -195,13 +195,15 @@ WALLET_SQL := docker compose exec -T postgres psql -U cnpg -d wallet
 FILE       ?= settlement.csv
 DAY        ?=
 
-# Runs a job now, whether the wallet is running or not: reconcile, balances or retention.
+# Runs a job now, whether the service is running or not: reconcile, balances or retention,
+# and with SERVICE=transfer only retention.
 run-job:
 	$(if $(JOB),,$(error usage: make run-job JOB=reconcile))
-	@go run ./cmd/wallet -run-job $(JOB)
+	@go run ./cmd/$(SERVICE) -run-job $(JOB)
 
+# The wallet's, or with SERVICE=transfer the transfer service's.
 job-runs:
-	@$(WALLET_SQL) -c "SELECT id, job, slot, status, started_at, finished_at - started_at AS took, left(error, 50) AS error FROM (SELECT *, row_number() OVER (PARTITION BY job ORDER BY id DESC) AS n FROM job_runs) AS r WHERE n <= 10 ORDER BY job, id DESC"
+	@docker compose exec -T postgres psql -U cnpg -d $(SERVICE) -c "SELECT id, job, slot, status, started_at, finished_at - started_at AS took, left(error, 50) AS error FROM (SELECT *, row_number() OVER (PARTITION BY job ORDER BY id DESC) AS n FROM job_runs) AS r WHERE n <= 10 ORDER BY job, id DESC"
 
 # What the last reconciliation found.
 reconciliation:
