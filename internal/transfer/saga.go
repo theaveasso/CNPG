@@ -67,7 +67,7 @@ func stepName(s Status) string {
 
 func (s *Service) move(ctx context.Context, t Transfer, next Status, reason string) (Transfer, error) {
 	var moved Transfer
-	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
 		var err error
 		moved, err = q.MoveTransfer(ctx, transferdb.MoveTransferParams{ID: t.ID, Status: next, FailureCode: reason})

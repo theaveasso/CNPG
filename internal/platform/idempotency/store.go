@@ -59,7 +59,7 @@ func (s *Store) Run(ctx context.Context, k Key, work func(tx pgx.Tx) (Response, 
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(tx pgx.Tx, q *idempotencydb.Queries) error) error {
-	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	return postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
 		return fn(tx, s.q.WithTx(tx))
 	})
 }

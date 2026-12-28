@@ -134,7 +134,7 @@ func (s *Store) EndSession(ctx context.Context, tokenHash []byte) error {
 }
 
 func (s *Store) inTx(ctx context.Context, fn func(q *authdb.Queries) error) error {
-	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	return postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
 	})
 }

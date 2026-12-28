@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/theaveasso/cnpg/internal/notification/notificationdb"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 )
 
 type Store struct {
@@ -19,7 +20,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 func (s *Store) Deliver(ctx context.Context, m Message, send func() error) (bool, error) {
 	sent := false
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		n, err := s.q.WithTx(tx).InsertNotification(ctx, notificationdb.InsertNotificationParams{
 			EventID:   m.EventID,
 			UserID:    m.UserID,

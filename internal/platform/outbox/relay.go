@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/theaveasso/cnpg/internal/platform/natsx"
 	"github.com/theaveasso/cnpg/internal/platform/outbox/outboxdb"
+	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -56,31 +58,29 @@ func (r *Relay) Run(ctx context.Context) {
 }
 
 func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
-	tx, err := r.pool.Begin(ctx)
+	var published int
+	var pubErr error
+	err := r.inTx(ctx, func(q *outboxdb.Queries) error {
+		rows, err := q.LockUnpublished(ctx, batchSize)
+		if err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+
+		var seqs []int64
+		seqs, pubErr = r.publish(ctx, rows)
+		if len(seqs) == 0 {
+			return nil
+		}
+		if err := q.MarkPublished(ctx, seqs); err != nil {
+			return fmt.Errorf("mark published: %w", err)
+		}
+		published = len(seqs)
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("outbox: begin: %w", err)
+		return 0, fmt.Errorf("outbox: %w", err)
 	}
-	defer tx.Rollback(ctx)
-
-	q := r.q.WithTx(tx)
-
-	rows, err := q.LockUnpublished(ctx, batchSize)
-	if err != nil {
-		return 0, fmt.Errorf("outbox: read: %w", err)
-	}
-
-	seqs, pubErr := r.publish(ctx, rows)
-	if len(seqs) == 0 {
-		return 0, pubErr
-	}
-
-	if err := q.MarkPublished(ctx, seqs); err != nil {
-		return 0, fmt.Errorf("outbox: mark published: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("outbox: commit: %w", err)
-	}
-	return len(seqs), pubErr
+	return published, pubErr
 }
 
 func (r *Relay) publish(ctx context.Context, rows []outboxdb.LockUnpublishedRow) ([]int64, error) {
@@ -106,4 +106,10 @@ func (r *Relay) publishOne(ctx context.Context, row outboxdb.LockUnpublishedRow)
 		span.SetStatus(codes.Error, err.Error())
 	}
 	return err
+}
+
+func (r *Relay) inTx(ctx context.Context, fn func(q *outboxdb.Queries) error) error {
+	return postgres.InTx(ctx, r.pool, func(tx pgx.Tx) error {
+		return fn(r.q.WithTx(tx))
+	})
 }

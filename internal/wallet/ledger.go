@@ -48,7 +48,7 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 	if s.tx != nil {
 		return fn(s.q)
 	}
-	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	return postgres.InTxRetry(ctx, s.pool, func(tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
 	})
 }
