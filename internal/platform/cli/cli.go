@@ -30,31 +30,41 @@ type Service struct {
 }
 
 func Main(s Service) {
-	healthcheck := flag.Bool("healthcheck", false, "exit 0 if the running service is ready")
-	migrate := new(bool)
-	if s.DatabaseURL != nil {
-		migrate = flag.Bool("migrate", false, "apply the database migrations, and exit")
+	run, err := s.command(flag.CommandLine, os.Args[1:])
+	if err == nil {
+		err = run()
 	}
-	verify, known := new(bool), new(string)
-	if s.AuditLog {
-		verify = flag.Bool("verify-audit", false, "check that nobody changed the audit log, and exit")
-		known = flag.String("audit-head", "", "with -verify-audit: the `head` an earlier check printed")
-	}
-	flag.Parse()
-
-	run := s.Run
-	switch {
-	case *healthcheck:
-		run = s.healthcheck
-	case *migrate:
-		run = s.migrate
-	case *verify:
-		run = func() error { return s.verifyAudit(*known) }
-	}
-	if err := run(); err != nil {
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", s.Name, err)
 		os.Exit(1)
 	}
+}
+
+// command is what the flags ask for.
+func (s Service) command(flags *flag.FlagSet, args []string) (func() error, error) {
+	healthcheck := flags.Bool("healthcheck", false, "exit 0 if the running service is ready")
+	migrate := new(bool)
+	if s.DatabaseURL != nil {
+		migrate = flags.Bool("migrate", false, "apply the database migrations, and exit")
+	}
+	verify, known := new(bool), new(string)
+	if s.AuditLog {
+		verify = flags.Bool("verify-audit", false, "check that nobody changed the audit log, and exit")
+		known = flags.String("audit-head", "", "with -verify-audit: the `head` an earlier check printed")
+	}
+	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
+
+	switch {
+	case *healthcheck:
+		return s.healthcheck, nil
+	case *migrate:
+		return s.migrate, nil
+	case *verify:
+		return func() error { return s.verifyAudit(*known) }, nil
+	}
+	return s.Run, nil
 }
 
 func (s Service) healthcheck() error {

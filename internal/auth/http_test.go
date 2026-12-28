@@ -83,6 +83,16 @@ func TestPublicAPIOnlyForGateway(t *testing.T) {
 	}
 }
 
+func TestLoginRefusesNUL(t *testing.T) {
+	t.Parallel()
+	h := newTestAPI(t, newTestService(t, time.Hour))
+	for _, path := range []string{"login", "register"} {
+		if rr := call(t, h, "gateway", "POST", "/v1/auth/"+path, `{"email":"a\u0000b@example.com","password":"correct horse battery"}`); rr.Code != 400 {
+			t.Errorf("%s: got %d %s, want 400", path, rr.Code, rr.Body)
+		}
+	}
+}
+
 func TestLoginAPIBlocks(t *testing.T) {
 	t.Parallel()
 	svc := newLimitedService(t, time.Hour, LoginLimits{Account: 2, Address: 100})

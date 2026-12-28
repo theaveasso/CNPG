@@ -24,7 +24,7 @@ func main() {
 	dir := flag.String("dir", "secrets/tls", "where the certificates go")
 	validity := flag.Duration("valid", 365*24*time.Hour, "how long they are valid")
 	renew := flag.Bool("renew", false, "make new ones, even if the old ones are fine")
-	wait := flag.Duration("wait", 2*reload.Interval, "how long running services get to trust the new CA, before anyone uses it")
+	wait := flag.Duration("wait", 2*reload.Interval, "how long running services get to read their files, before anyone uses the new CA, and again before the old one is refused")
 	flag.Parse()
 
 	if !*renew && allGood(*dir) {

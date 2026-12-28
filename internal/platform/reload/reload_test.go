@@ -23,8 +23,8 @@ func newFiles(t *testing.T) (*Files[string], func(first, second string)) {
 	}
 	write("1", "1")
 	f, err := New(func(c [][]byte) (string, error) {
-		if string(c[0]) != string(c[1]) {
-			return "", errors.New("they don't match")
+		if len(c[0]) == 0 || string(c[0]) != string(c[1]) {
+			return "", errors.New("empty, or they don't match")
 		}
 		return string(c[0]), nil
 	}, paths...)

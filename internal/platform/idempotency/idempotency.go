@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
 )
@@ -17,7 +19,7 @@ const (
 )
 
 var (
-	ErrKeyRequired = httpx.NewError(http.StatusBadRequest, "idempotency_key_required", "requests need an Idempotency-Key header of 1 to 255 characters")
+	ErrKeyRequired = httpx.NewError(http.StatusBadRequest, "idempotency_key_required", "requests need an Idempotency-Key header of 1 to 255 characters, in UTF-8")
 	ErrKeyReused   = httpx.NewError(http.StatusUnprocessableEntity, "idempotency_key_reused", "this Idempotency-Key was already used for a different request")
 	ErrInProgress  = httpx.NewError(http.StatusConflict, "request_in_progress", "a request with this Idempotency-Key is still in progress, retry later")
 )
@@ -33,7 +35,7 @@ func NewKey(r *http.Request, scope string, req any) (Key, error) {
 }
 
 func BuildKey(method, path, scope, value string, req any) (Key, error) {
-	if value == "" || len(value) > maxKeyLength {
+	if value == "" || len(value) > maxKeyLength || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
 		return Key{}, ErrKeyRequired
 	}
 	fp, err := fingerprint(method, path, req)

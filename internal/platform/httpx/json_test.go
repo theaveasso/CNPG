@@ -22,13 +22,18 @@ func TestDecodeJSON(t *testing.T) {
 		{"wrong type", `{"amount": "500"}`, 400, `field "amount" must be of type int64`},
 		{"unknown field", `{"amount": 500, "amout": 5}`, 400, `unknown field "amout"`},
 		{"two values", `{"amount": 1}{"amount": 2}`, 400, "body must contain a single JSON value"},
+		{"NUL in a text", `{"amount": 1, "note": "a\u0000b"}`, 400, "text must not contain the character U+0000"},
+		{"NUL deep inside", `{"amount": 1, "tags": ["a", "\u0000"]}`, 400, "text must not contain the character U+0000"},
+		{"text that looks like NUL", `{"amount": 1, "note": "a\\u0000b"}`, 200, ""},
 		{"too large", `{"amount": 1, "pad": "` + strings.Repeat("x", 2<<20) + `"}`, 413, "body must be at most 1048576 bytes"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var in struct {
-					Amount int64 `json:"amount"`
+					Amount int64    `json:"amount"`
+					Note   string   `json:"note"`
+					Tags   []string `json:"tags"`
 				}
 				if err := httpx.DecodeJSON(w, r, &in); err != nil {
 					httpx.Error(w, r, err)

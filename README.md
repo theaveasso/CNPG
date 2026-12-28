@@ -156,7 +156,9 @@ make compose-up
 
 This builds the images and starts all six services beside Postgres and the rest, with the gateway on http://localhost:8090. Only the gateway has a port on your computer, so `make run-all` can run at the same time, on the same databases. `make compose-down` stops the services and leaves the rest running. A plain `docker compose up -d` never starts them.
 
-For more copies of a service: `docker compose --profile app up -d --scale wallet=3`.
+For more copies of a service: `make compose-up SCALE=wallet=3`, or `SCALE="wallet=3 transfer=2"`. Use make for this, not `docker compose` itself: on Linux, the containers can only read your keys if they run as you, and make takes care of that.
+
+The containers read the settings in `.env` too, except for addresses, URLs of our own services and file names, which are different inside.
 
 ### From an older version
 
@@ -413,7 +415,7 @@ Every service has a certificate with its name in it, in `secrets/tls`, from a CA
 | webhook | 9085 | gateway |
 | the profiler, `/internal/debug/pprof/` | 9082, 9084, 9085, 9088, 9091, 9093 | ops |
 
-`make certs` makes new certificates, also while the services run: they first learn to trust the new CA, and get their certificates from it a few seconds later. They read the files again within 2 seconds. An alert fires two weeks before one expires. Postgres, Redis and NATS don't use TLS here yet.
+`make certs` makes new certificates, also while the services run: they first learn to trust the new CA, and get their certificates from it a few seconds later. They read the files again within 2 seconds. A few seconds after that they stop trusting the old CA, so this is also what to do when a certificate is stolen: 2 seconds after `make certs` ends, nobody can connect with the old ones any more. A connection that was open already is closed after 10 minutes. An alert fires two weeks before one expires. Postgres, Redis and NATS don't use TLS here yet, and Redis and NATS have no logins: see [Not done yet](#not-done-yet).
 
 `make rotate-keys` replaces the keys that sign tokens in the same way. Tokens carry the ID of their key, so the ones from the old key work until they expire. If a key was stolen, `make rotate-keys FLAGS=-revoke` refuses them at once, and everyone gets a new token with their refresh token.
 
@@ -440,7 +442,7 @@ If the gateway is behind a load balancer, list its networks in `GATEWAY_TRUSTED_
 
 ### In the database
 
-Each service signs in as `<service>_app`. The migrations make the role and say what it may do. The first start gives it the password in `*_DATABASE_URL`, and changes it if you do. It can't reach another service's database, change a table, or change or delete anything in the ledger or the audit log. Auth can't even give a user a role: `make grant-role` signs in as the owner.
+Each service signs in as `<service>_app`. The migrations make the role and say what it may do. The first start gives it the password in `*_DATABASE_URL`, and changes it if you do. Use only letters, digits and hyphens in it, because it is part of a URL: `openssl rand -hex 24` makes a good one. It can't reach another service's database, change a table, or change or delete anything in the ledger or the audit log. Auth can't even give a user a role: `make grant-role` signs in as the owner.
 
 ### The audit log
 
@@ -519,7 +521,7 @@ pay_b1279d777ea04d57806a0230,b1279d77-7ea0-4d57-806a-023083d3f0d7,5000,USD,2026-
 | http://localhost:16686 | Jaeger: search for the `gateway` service, then open a `POST /v1/transfers` trace |
 | http://localhost:3000/d/cnpg | Grafana: the dashboard |
 | http://localhost:9090 | Prometheus: the raw metrics |
-| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck transfers, stuck events, requests that wait for a database connection, late or failing webhooks, a certificate that expires, password guessing, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
+| http://localhost:9090/alerts | The alerts: a service is down, too many errors, stuck transfers, stuck events, requests that wait for a database connection, late webhooks, webhooks that fail for nearly every user, a certificate that expires, password guessing on one account or on many, no exchange rate, a problem in the books, a failed or late job, unsent emails, expired reviews |
 
 `sh scripts/traffic.sh` sends steady requests, so the charts have something to show. It uses port 8080; for the containers, run it with `API=http://localhost:8090`. Jaeger stays empty until the Go services run. Every log line in a request has a `trace_id` you can paste into Jaeger.
 
@@ -627,5 +629,6 @@ Dockerfile           one for all six services
 
 - Deposits from a real payment provider. For now, any user can fund their own wallet.
 - TLS to Postgres, Redis and NATS.
+- Logins for NATS and Redis. Whoever can reach NATS can publish an event that never happened, like a deposit, and the webhook service then signs it and sends it to the user's server. Whoever can reach Redis can change what the rate limits and risk limits count, and the saved responses. Compose opens their ports only on this computer, but every program and container on it can use them.
 - Checking that an email address belongs to whoever registers it. Until then, registering shows which addresses have an account.
 - A second factor for reviewers.

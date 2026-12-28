@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"sync"
 	"time"
+
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
 )
 
 const (
@@ -105,11 +107,8 @@ func (h *HTTP) fetch(ctx context.Context) (ratesResponse, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := h.client.Do(req)
 	if err != nil {
-		// The URL can hold an API key, so it stays out of the error.
-		if e, ok := errors.AsType[*url.Error](err); ok {
-			err = e.Err
-		}
-		return ratesResponse{}, fmt.Errorf("fetch rates: %w", err)
+		// The URL can hold an API key.
+		return ratesResponse{}, fmt.Errorf("fetch rates: %w", httpx.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

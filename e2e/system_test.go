@@ -27,9 +27,10 @@ const startTimeout = time.Minute
 var services = []string{"auth", "wallet", "transfer", "notification", "webhook", "gateway"}
 
 type system struct {
-	dir string
-	env []string
-	api string
+	dir   string
+	env   []string
+	api   string
+	addrs map[string]string
 }
 
 func startSystem(t *testing.T) *system {
@@ -54,7 +55,7 @@ func startSystem(t *testing.T) *system {
 		s.set(name+"_ADDR", addrs[name])
 	}
 	port := func(name string) string { return "localhost" + addrs[name][strings.LastIndex(addrs[name], ":"):] }
-	s.api = "http://" + addrs["GATEWAY_HTTP"]
+	s.api, s.addrs = "http://"+addrs["GATEWAY_HTTP"], addrs
 
 	for _, service := range services[:5] {
 		upper := strings.ToUpper(service)

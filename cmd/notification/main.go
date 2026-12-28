@@ -126,6 +126,8 @@ func run(replay bool) error {
 			return err
 		}
 	}
+	var consumers []jetstream.ConsumeContext
+	defer func() { natsx.StopConsuming(nc, cfg.ShutdownTimeout, consumers...) }()
 	for stream, subject := range map[string]string{
 		transferevents.Stream: "transfer.>",
 		walletevents.Stream:   walletevents.TransferCompleted,
@@ -134,10 +136,7 @@ func run(replay bool) error {
 		if err != nil {
 			return err
 		}
-		defer func() {
-			cc.Drain()
-			<-cc.Closed()
-		}()
+		consumers = append(consumers, cc)
 		natsx.RegisterMetrics(js, stream, notification.Consumer)
 	}
 

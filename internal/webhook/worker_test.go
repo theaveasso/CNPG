@@ -1,8 +1,10 @@
 package webhook
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/webhook/webhookdb"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -276,6 +280,69 @@ func TestGoneDisablesAtOnce(t *testing.T) {
 	if e := f.show(t, id); e.DisabledReason != "the receiver answered 410 Gone" {
 		t.Errorf("reason = %q", e.DisabledReason)
 	}
+}
+
+func TestURLStaysOutOfTheLogs(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, WorkerOptions{})
+	var log bytes.Buffer
+	f.worker.logger = slog.New(slog.NewTextHandler(&log, nil))
+	closed := newReceiver(t, 200)
+	closed.Close()
+	f.endpoint(t, closed.URL+"/services/PATHSECRET?token=QUERYSECRET")
+	f.event(t)
+	due, err := f.worker.claim(t.Context(), 1)
+	if err != nil || len(due) != 1 {
+		t.Fatalf("claim = %d, %v, want 1", len(due), err)
+	}
+	broken := due[0]
+	broken.Url += "%zz\x7f"
+	for name, d := range map[string]webhookdb.ClaimDueRow{"nothing listens": due[0], "not a URL": broken} {
+		if a := f.worker.send(t.Context(), d, []string{"whsec_AAAA"}); a.err == nil || strings.Contains(a.err.Error(), "SECRET") {
+			t.Errorf("%s: err = %v, want one without the URL", name, a.err)
+		}
+	}
+	f.worker.deliver(t.Context(), due[0])
+	if got := log.String(); !strings.Contains(got, "webhook failed") || strings.Contains(got, "SECRET") {
+		t.Errorf("log = %s, want the failure without the URL", got)
+	}
+}
+
+func TestUserMetrics(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, WorkerOptions{Schedule: make([]time.Duration, 20)})
+	want := func(active, failing float64) {
+		t.Helper()
+		if a, b := postgres.QueryNumber(f.pool, activeUsersSQL), postgres.QueryNumber(f.pool, failingUsersSQL); a != active || b != failing {
+			t.Errorf("%v active and %v failing users, want %v and %v", a, b, active, failing)
+		}
+	}
+	works, broken := newReceiver(t, 200), newReceiver(t, 500)
+	want(0, 0)
+
+	id, _ := f.endpoint(t, broken.URL)
+	if _, err := f.svc.Ping(t.Context(), f.owner, id); err != nil {
+		t.Fatal(err)
+	}
+	f.sendDue(t)
+	want(0, 0)
+
+	f.endpoint(t, broken.URL+"/another")
+	f.event(t)
+	for range 5 {
+		f.sendDue(t)
+	}
+	want(1, 1)
+
+	f.owner = uuid.New()
+	f.endpoint(t, broken.URL)
+	f.endpoint(t, works.URL)
+	f.event(t)
+	f.sendDue(t)
+	want(2, 1)
+
+	f.exec(t, "UPDATE webhook_attempts SET attempted_at = now() - interval '11 minutes'")
+	want(0, 0)
 }
 
 func TestPing(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
+	"github.com/theaveasso/cnpg/internal/platform/idempotency"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -14,6 +15,8 @@ import (
 var (
 	errRateLimited     = httpx.NewError(http.StatusTooManyRequests, "rate_limited", "too many requests, try again after Retry-After seconds")
 	errBodyTooLarge    = httpx.NewError(http.StatusRequestEntityTooLarge, "body_too_large", "body must be at most 65536 bytes")
+	errBadKey          = httpx.NewError(http.StatusUnprocessableEntity, "idempotency_key_required", idempotency.ErrKeyRequired.Error())
+	errNotUTF8         = httpx.NewError(http.StatusBadRequest, "bad_request", "the URL must be UTF-8")
 	errUpstreamTimeout = httpx.NewError(http.StatusGatewayTimeout, "upstream_timeout", "the service took too long to answer")
 	errUpstreamDown    = httpx.NewError(http.StatusBadGateway, "upstream_unavailable", "the service is unavailable")
 )

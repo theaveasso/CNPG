@@ -21,6 +21,9 @@ import (
 	"google.golang.org/grpc/credentials"
 )
 
+// Like our gRPC servers do, so that a client shows the certificate it has now.
+const maxConnectionAge = 10 * time.Minute
+
 // An Identity is a service's certificate and private key, and the CA that every certificate
 // it accepts must come from. When the files change, new connections use the new ones.
 type Identity struct {
@@ -116,11 +119,29 @@ func (id *Identity) client(server string) *tls.Config {
 func (id *Identity) HTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
-		Handler:           h,
+		Handler:           closeAfter(maxConnectionAge, h),
+		ConnContext:       opened,
 		TLSConfig:         id.Server(),
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       2 * time.Minute, // longer than our clients keep one
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
+}
+
+type openedKey struct{}
+
+func opened(ctx context.Context, _ net.Conn) context.Context {
+	return context.WithValue(ctx, openedKey{}, time.Now())
+}
+
+// closeAfter answers the request, and then closes a connection that is older than age.
+func closeAfter(age time.Duration, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if at, ok := r.Context().Value(openedKey{}).(time.Time); ok && time.Since(at) > age {
+			w.Header().Set("Connection", "close")
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // Transport makes HTTPS requests to the service called server, whatever host is in the URL.

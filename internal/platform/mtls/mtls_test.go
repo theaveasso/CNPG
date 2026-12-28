@@ -181,7 +181,9 @@ func TestGRPC(t *testing.T) {
 func TestRenewWhileRunning(t *testing.T) {
 	t.Parallel()
 	dir := newDir(t, "auth", "gateway")
-	auth, gateway := load(t, dir, "auth"), load(t, dir, "gateway")
+	auth := load(t, dir, "auth")
+	time.Sleep(reload.Interval / 2) // so they don't read their files at the same moments
+	gateway := load(t, dir, "gateway")
 	url, before := newServer(t, auth, "gateway"), gateway.Expires()
 
 	old := t.TempDir()
@@ -193,39 +195,33 @@ func TestRenewWhileRunning(t *testing.T) {
 		_, err := devca.Renew(dir, 2*time.Hour, 2*reload.Interval, "auth", "gateway")
 		renewed <- err
 	}()
-	for done := false; !done; {
+	var until time.Time
+	for until.IsZero() || time.Now().Before(until) {
 		select {
 		case err := <-renewed:
 			if err != nil {
 				t.Fatal(err)
 			}
-			done = true
+			until = time.Now().Add(2 * reload.Interval)
 		case <-time.After(20 * time.Millisecond):
 		}
 		if code, _, err := get(t, gateway.Transport("auth"), url); code != 200 {
-			t.Fatalf("a call during the renewal: %d, %v", code, err)
+			t.Fatalf("a call during or after the renewal: %d, %v", code, err)
 		}
 	}
-	deadline := time.Now().Add(5 * reload.Interval)
-	for !gateway.Expires().After(before.Add(30 * time.Minute)) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the certificate still expires at %s", gateway.Expires())
-		}
-		time.Sleep(50 * time.Millisecond)
+	if !gateway.Expires().After(before.Add(30 * time.Minute)) {
+		t.Errorf("the certificate still expires at %s", gateway.Expires())
 	}
-	auth.Expires()
-	time.Sleep(reload.Interval)
-	if code, _, err := get(t, gateway.Transport("auth"), url); code != 200 {
-		t.Errorf("after the renewal: %d, %v", code, err)
-	}
-
-	if _, err := devca.Renew(dir, time.Hour, 2*reload.Interval, "auth", "gateway"); err != nil {
+	pair, err := tls.LoadX509KeyPair(filepath.Join(old, "gateway", "cert.pem"), filepath.Join(old, "gateway", "key.pem"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	auth.Expires()
-	time.Sleep(reload.Interval)
-	if code, _, err := get(t, load(t, old, "gateway").Transport("auth"), url); err == nil {
-		t.Errorf("a certificate from a CA two renewals ago: got %d, want an error", code)
+	thief := &http.Transport{TLSClientConfig: &tls.Config{
+		InsecureSkipVerify:   true,
+		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &pair, nil },
+	}}
+	if code, _, err := get(t, thief, url); err == nil {
+		t.Errorf("the old certificate after the renewal: got %d, want an error", code)
 	}
 }
 

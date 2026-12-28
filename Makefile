@@ -124,12 +124,12 @@ scan-%: dist
 dist:
 	mkdir dist
 
-# Everything in containers, with the gateway on port 8090.
+# Everything in containers, with the gateway on port 8090. More copies: SCALE="wallet=3 transfer=2"
 ifneq ($(OS),Windows_NT)
 compose-up: export CNPG_UID = $(filter-out 0,$(shell id -u))
 endif
 compose-up: keys
-	docker compose --profile app up -d --build --wait
+	docker compose --profile app up -d --build --wait $(SCALE:%=--scale %)
 
 # Stops our services and leaves Postgres and the rest running.
 compose-down:
@@ -260,7 +260,7 @@ keys:
 	go run ./cmd/keygen
 	go run ./cmd/devca
 
-# New certificates, also while the services run.
+# New certificates, also while the services run. Soon after it ends, they refuse the old ones.
 certs:
 	go run ./cmd/devca -renew
 

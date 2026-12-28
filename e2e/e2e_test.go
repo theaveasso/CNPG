@@ -67,6 +67,7 @@ func signUp(t *testing.T, api, name string) client {
 
 func TestEverything(t *testing.T) {
 	s := startSystem(t)
+	s.checkCallers(t)
 	alice, bob := signUp(t, s.api, "alice"), signUp(t, s.api, "bob")
 	newWallet := func(c client, currency string) string {
 		return c.send("POST", "/v1/wallets", "", map[string]any{"currency": currency}, 201)["id"].(string)

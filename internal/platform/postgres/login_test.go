@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/theaveasso/cnpg/db"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
+	"github.com/theaveasso/cnpg/internal/platform/testkit"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -158,6 +159,23 @@ func TestMigrateAsChangesThePassword(t *testing.T) {
 	} {
 		if _, err := postgres.MigrateAs(t.Context(), owner, tt.dsn, files); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want one with %q", name, err, tt.want)
+		}
+	}
+}
+
+func TestSuperuserWarning(t *testing.T) {
+	owner := emptyDatabase(t)
+	for user, want := range map[string]bool{owner: true, as(t, owner, "auth_app", "secret"): false} {
+		log := testkit.Logs(t)
+		pool, err := postgres.Open(t.Context(), postgres.Options{
+			URL: user, OwnerURL: owner, MaxConns: 1, Migrations: db.Migrations("auth"), Migrate: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.Close()
+		if got := strings.Contains(log.String(), "as a superuser"); got != want {
+			t.Errorf("%s: warned = %v, want %v: %s", pool.Config().ConnConfig.User, got, want, log)
 		}
 	}
 }

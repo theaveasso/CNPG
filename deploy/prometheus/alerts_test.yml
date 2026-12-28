@@ -24,6 +24,7 @@ tests:
       - {series: 'tls_certificate_expiry_timestamp_seconds{service="wallet"}', values: '9999999x60'}
       - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0+1x60'}
       - {series: 'auth_logins_total{service="auth",result="failed"}', values: '0+100x60'}
+      - {series: 'auth_logins_total{service="auth",result="succeeded"}', values: '0+400x60'}
       - {series: 'notification_dead_letters_total{service="notification"}', values: '3x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="approve"}', values: '0+1x60'}
       - {series: 'risk_decisions_total{service="transfer",decision="expire"}', values: '2x60'}
@@ -45,24 +46,68 @@ tests:
       - {eval_time: 10m, alertname: VelocityWithoutRedis}
       - {eval_time: 10m, alertname: CertificateExpiresSoon}
       - {eval_time: 10m, alertname: PasswordGuessing}
+      - {eval_time: 15m, alertname: PasswordSpraying}
+
+  - name: a few passwords on each of many accounts
+    interval: 15s
+    input_series:
+      - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0x120'}
+      - {series: 'auth_logins_total{service="auth",result="failed"}', values: '0+250x120'}
+      - {series: 'auth_logins_total{service="auth",result="succeeded"}', values: '0+3x120'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PasswordGuessing}
+      - {eval_time: 4m, alertname: PasswordSpraying}
+      - eval_time: 20m
+        alertname: PasswordSpraying
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations: {summary: "Someone may be trying passwords on many accounts: 10k sign-ins failed in 10 minutes, more than half of all"}
+
+  - name: a few people who forgot their password raise nothing
+    interval: 15s
+    input_series:
+      - {series: 'auth_logins_total{service="auth",result="blocked"}', values: '0x120'}
+      - {series: 'auth_logins_total{service="auth",result="failed"}', values: '0+4x120'}
+      - {series: 'auth_logins_total{service="auth",result="succeeded"}', values: '0x120'}
+    alert_rule_test:
+      - {eval_time: 20m, alertname: PasswordSpraying}
 
   - name: some failing receivers raise nothing
     interval: 15s
     input_series:
       - {series: 'webhook_lag_seconds{service="webhook"}', values: '30x60 400x4 30x60'}
-      - {series: 'webhook_attempts_total{service="webhook",result="succeeded"}', values: '0+20x124'}
-      - {series: 'webhook_attempts_total{service="webhook",result="retrying"}', values: '0+80x124'}
+      - {series: 'webhook_active_users{service="webhook"}', values: '20x124'}
+      - {series: 'webhook_failing_users{service="webhook"}', values: '16x124'}
     alert_rule_test:
       - {eval_time: 16m, alertname: WebhooksDelayed}
       - {eval_time: 30m, alertname: WebhooksFailing}
+
+  - name: one user with a dead receiver raises nothing, however much they send
+    interval: 15s
+    input_series:
+      - {series: 'webhook_attempts_total{service="webhook",result="succeeded"}', values: '0+1x120'}
+      - {series: 'webhook_attempts_total{service="webhook",result="failed"}', values: '0+30x120'}
+      - {series: 'webhook_active_users{service="webhook"}', values: '1x120'}
+      - {series: 'webhook_failing_users{service="webhook"}', values: '1x120'}
+    alert_rule_test:
+      - {eval_time: 25m, alertname: WebhooksFailing}
+
+  - name: no webhooks at all raise nothing
+    interval: 15s
+    input_series:
+      - {series: 'webhook_active_users{service="webhook"}', values: '0x120'}
+      - {series: 'webhook_failing_users{service="webhook"}', values: '0x120'}
+    alert_rule_test:
+      - {eval_time: 25m, alertname: WebhooksFailing}
 
   - name: late and failing webhooks raise alerts
     interval: 15s
     input_series:
       - {series: 'webhook_lag_seconds{service="webhook"}', values: '600x120'}
-      - {series: 'webhook_attempts_total{service="webhook",result="succeeded"}', values: '0+5x120'}
-      - {series: 'webhook_attempts_total{service="webhook",result="retrying"}', values: '0+75x120'}
-      - {series: 'webhook_attempts_total{service="webhook",result="failed"}', values: '0+20x120'}
+      - {series: 'webhook_active_users{service="webhook",instance="a"}', values: '20x120'}
+      - {series: 'webhook_active_users{service="webhook",instance="b"}', values: '20x120'}
+      - {series: 'webhook_failing_users{service="webhook",instance="a"}', values: '19x120'}
+      - {series: 'webhook_failing_users{service="webhook",instance="b"}', values: '19x120'}
     alert_rule_test:
       - {eval_time: 1m, alertname: WebhooksDelayed}
       - eval_time: 5m
@@ -73,7 +118,7 @@ tests:
       - eval_time: 25m
         alertname: WebhooksFailing
         exp_alerts:
-          - exp_annotations: {summary: "95% of webhook attempts fail: check our own network first"}
+          - exp_annotations: {summary: "95% of users get none of their webhooks: check our own network first"}
 
   - name: a service with one copy up is not down
     interval: 15s

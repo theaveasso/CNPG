@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 
 	"github.com/theaveasso/cnpg/internal/platform/apperr"
 )
@@ -73,6 +74,15 @@ func classify(err error) (int, string) {
 	default:
 		return http.StatusInternalServerError, "internal"
 	}
+}
+
+// WithoutURL is err without the URL that net/http and net/url put in theirs, for a URL that is
+// a secret or has one in it.
+func WithoutURL(err error) error {
+	if e, ok := errors.AsType[*url.Error](err); ok {
+		return e.Err
+	}
+	return err
 }
 
 func NotFound(w http.ResponseWriter, r *http.Request) {

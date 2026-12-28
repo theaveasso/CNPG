@@ -3,7 +3,9 @@ package gateway
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"time"
+	"unicode/utf8"
 
 	walletv1 "github.com/theaveasso/cnpg/gen/wallet/v1"
 	"github.com/theaveasso/cnpg/internal/platform/httpx"
@@ -145,8 +147,23 @@ func (h *walletHandler) deposit(w http.ResponseWriter, r *http.Request) error {
 
 func rpc(fn httpx.HandlerFunc) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
+		if err := checkText(r); err != nil {
+			return err
+		}
 		return fromRPC(fn(w, r))
 	}
+}
+
+// checkText refuses what a gRPC message can't carry. The strings in a JSON body are always UTF-8.
+func checkText(r *http.Request) error {
+	if !utf8.ValidString(r.Header.Get(idempotency.KeyHeader)) {
+		return errBadKey
+	}
+	query, _ := url.QueryUnescape(r.URL.RawQuery)
+	if !utf8.ValidString(r.URL.Path) || !utf8.ValidString(query) {
+		return errNotUTF8
+	}
+	return nil
 }
 
 func withCallerToken(r *http.Request) context.Context {

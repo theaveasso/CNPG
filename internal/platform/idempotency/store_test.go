@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -34,9 +35,9 @@ func testKey(t *testing.T, scope string, req any) Key {
 
 func TestBuildKeyRequired(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{"", string(make([]byte, maxKeyLength+1))} {
+	for _, value := range []string{"", strings.Repeat("a", maxKeyLength+1), "\xff\xfe", "a\x00b"} {
 		if _, err := BuildKey("POST", "/things", "scope", value, nil); !errors.Is(err, ErrKeyRequired) {
-			t.Errorf("key of %d bytes: err = %v, want ErrKeyRequired", len(value), err)
+			t.Errorf("key %q: err = %v, want ErrKeyRequired", value, err)
 		}
 	}
 }

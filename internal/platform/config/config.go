@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -76,6 +77,21 @@ func (e *Env) Int(key string, def int) int {
 
 func (e *Env) Bool(key string, def bool) bool {
 	return Parse(e, key, def, strconv.ParseBool)
+}
+
+// URL is nil when it isn't set. The value can have a password or an API key in it, so the
+// problem doesn't show it.
+func (e *Env) URL(key string) *url.URL {
+	v, ok := e.get(key)
+	if !ok {
+		return nil
+	}
+	u, err := url.Parse(v)
+	if err != nil {
+		e.Invalid(key, "not a valid URL. A % that is part of the text must be written as %25")
+		return nil
+	}
+	return u
 }
 
 // Retired says that a variable no longer does anything, instead of quietly ignoring it.

@@ -46,6 +46,18 @@ const (
 			AND e.disabled_at IS NULL AND e.consecutive_failures = 0`
 	lagSQL = `SELECT coalesce(extract(epoch FROM now() - min(d.next_attempt_at)), 0)::float8` + dueRows
 	dueSQL = `SELECT count(*)::float8` + dueRows
+
+	// Per user, because one of them can have several broken endpoints, and send them a lot.
+	recentUsers = ` FROM (
+		SELECT bool_or(a.error = '') AS works
+		FROM webhook_attempts a
+		JOIN webhook_deliveries d ON d.id = a.delivery_id
+		JOIN webhook_endpoints e ON e.id = d.endpoint_id
+		WHERE a.attempted_at > now() - interval '10 minutes' AND d.event_type <> '` + Ping + `'
+		GROUP BY e.owner_id
+	) AS users`
+	activeUsersSQL  = `SELECT count(*)::float8` + recentUsers
+	failingUsersSQL = `SELECT count(*)::float8` + recentUsers + ` WHERE NOT works`
 )
 
 // RegisterMetrics adds the queue. It leaves out receivers that are failing, because their
@@ -59,4 +71,12 @@ func RegisterMetrics(pool *pgxpool.Pool) {
 		Name: "webhook_due_deliveries",
 		Help: "Deliveries to healthy endpoints that are due, and that no worker has started.",
 	}, pool, dueSQL)
+	postgres.RegisterQuery(prometheus.GaugeOpts{
+		Name: "webhook_active_users",
+		Help: "Users we tried to send a webhook in the last 10 minutes, tests left out.",
+	}, pool, activeUsersSQL)
+	postgres.RegisterQuery(prometheus.GaugeOpts{
+		Name: "webhook_failing_users",
+		Help: "Those of them who got none of theirs.",
+	}, pool, failingUsersSQL)
 }

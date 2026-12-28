@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/theaveasso/cnpg/internal/platform/httpx"
 	"github.com/theaveasso/cnpg/internal/platform/postgres"
 	"github.com/theaveasso/cnpg/internal/platform/telemetry"
 	"github.com/theaveasso/cnpg/internal/webhook/signature"
@@ -196,7 +197,7 @@ func (w *Worker) send(ctx context.Context, d webhookdb.ClaimDueRow, secrets []st
 func (w *Worker) post(ctx context.Context, d webhookdb.ClaimDueRow, secrets []string) (int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.Url, bytes.NewReader(d.Payload))
 	if err != nil {
-		return 0, err
+		return 0, httpx.WithoutURL(err)
 	}
 	// The event's ID stays the same on every retry and replay, so a receiver can skip repeats.
 	if err := signature.Sign(req.Header, d.EventID.String(), time.Now(), d.Payload, secrets...); err != nil {
@@ -206,7 +207,8 @@ func (w *Worker) post(ctx context.Context, d webhookdb.ClaimDueRow, secrets []st
 	req.Header.Set("User-Agent", "cnpg-webhooks/1")
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return 0, err
+		// Whoever knows the URL can often post to it, so it stays out of the logs and traces.
+		return 0, httpx.WithoutURL(err)
 	}
 	defer resp.Body.Close()
 	// Enough to use the connection again after a normal answer, and never an endless body.

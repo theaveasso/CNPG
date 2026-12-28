@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -12,7 +13,8 @@ import (
 func NewClient(url string) (*goredis.Client, error) {
 	opts, err := goredis.ParseURL(url)
 	if err != nil {
-		return nil, fmt.Errorf("redis: parse url: %w", err)
+		// The error would show parts of it, and the password can be one of them.
+		return nil, errors.New("redis: the URL is not valid. It looks like redis://:password@localhost:6379/0, and in the password, characters like @, / and % must be escaped")
 	}
 
 	opts.DialTimeout = 500 * time.Millisecond

@@ -2,9 +2,11 @@
 package testkit
 
 import (
+	"bytes"
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -107,6 +109,16 @@ func (k *Kit) Redis() string {
 	url, err := c.ConnectionString(k.ctx)
 	k.err = err
 	return url
+}
+
+// Logs catches what goes to the default logger. Tests that use it can't be parallel.
+func Logs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return &log
 }
 
 // ModuleRoot is the directory with go.mod.

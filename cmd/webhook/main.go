@@ -127,15 +127,14 @@ func run() error {
 		}
 	}
 	fanOut := webhook.NewFanOut(pool, worker.Wake, logger)
+	var consumers []jetstream.ConsumeContext
+	defer func() { natsx.StopConsuming(nc, cfg.ShutdownTimeout, consumers...) }()
 	for stream, subjects := range webhook.Subjects {
 		cc, err := fanOut.Consume(ctx, js, stream, subjects...)
 		if err != nil {
 			return err
 		}
-		defer func() {
-			cc.Drain()
-			<-cc.Closed()
-		}()
+		consumers = append(consumers, cc)
 		natsx.RegisterMetrics(js, stream, webhook.Consumer)
 	}
 

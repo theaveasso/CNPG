@@ -90,7 +90,8 @@ func (ca *CA) issue(dir, name string) error {
 
 // Renew gives every service a certificate from a new CA. Services that are running keep
 // working: first they all learn to trust the new CA next to the old one, and only after
-// wait, when they have read that, do they get certificates from it.
+// wait, when they have read that, do they get certificates from it. After another wait they
+// stop trusting the old CA, so a certificate that was stolen is worth nothing.
 func Renew(dir string, validity, wait time.Duration, names ...string) (*CA, error) {
 	ca, err := New(validity)
 	if err != nil {
@@ -117,6 +118,14 @@ func Renew(dir string, validity, wait time.Duration, names ...string) (*CA, erro
 	for _, name := range names {
 		if err := ca.issue(filepath.Join(dir, name), name); err != nil {
 			return nil, err
+		}
+	}
+	if old != nil {
+		time.Sleep(wait)
+		for _, name := range names {
+			if err := writeCAs(filepath.Join(dir, name), ca.cert); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return ca, nil

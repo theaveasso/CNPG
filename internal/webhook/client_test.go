@@ -190,6 +190,14 @@ func TestClientChecksEveryConnection(t *testing.T) {
 	}
 }
 
+func TestClientIgnoresProxies(t *testing.T) {
+	t.Parallel()
+	transport, ok := NewClient(Guard{}, time.Second).Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Error("the client can use a proxy, which would connect to private addresses for it")
+	}
+}
+
 func TestClientIgnoresRedirects(t *testing.T) {
 	t.Parallel()
 	var followed atomic.Int32
